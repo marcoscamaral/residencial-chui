@@ -1,6 +1,8 @@
 // Configuração da Cloudflare (Workers + D1 + R2).
 // ACCESS_TEAM_DOMAIN e ACCESS_AUD vazios = ninguém entra (o sistema responde
 // "acesso ainda não configurado") até o Cloudflare Access ser ativado.
+// Staging: Access ativo (aplicação "residencialchui-staging", One-time PIN).
+// Produção: continua fechada até o Access ser ativado no Worker de produção.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "residencialchui",
@@ -25,8 +27,8 @@
       "name": "residencialchui-staging",
       "vars": {
         "AMBIENTE": "staging",
-        "ACCESS_TEAM_DOMAIN": "",
-        "ACCESS_AUD": "",
+        "ACCESS_TEAM_DOMAIN": "pulsotech.cloudflareaccess.com",
+        "ACCESS_AUD": "6ee877ee90eb65a1df18f73890fdbfb9a15bc1c1832f6a97a85009c2523c0a55",
         "EMAIL_DEV": ""
       },
       "d1_databases": [
