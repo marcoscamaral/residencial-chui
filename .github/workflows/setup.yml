@@ -1,0 +1,33 @@
+name: Setup Cloudflare
+
+# Rodar UMA vez (Actions > Setup Cloudflare > Run workflow).
+# Cria os bancos D1 e os buckets R2 de staging e produção e mostra os IDs
+# no resumo da execução, para preencher no wrangler.jsonc.
+on:
+  workflow_dispatch:
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Criar bancos D1
+        run: |
+          for db in residencialchui-staging residencialchui-prod; do
+            npx wrangler d1 create "$db" || echo "$db já existe"
+          done
+          echo "## Bancos D1" >> "$GITHUB_STEP_SUMMARY"
+          npx wrangler d1 list --json | jq -r '.[] | select(.name|startswith("residencialchui")) | "- \(.name): `\(.uuid)`"' >> "$GITHUB_STEP_SUMMARY"
+      - name: Criar buckets R2
+        run: |
+          for b in residencialchui-staging residencialchui-prod; do
+            npx wrangler r2 bucket create "$b" || echo "$b já existe"
+          done

@@ -1,0 +1,51 @@
+// Configuração da Cloudflare (Workers + D1 + R2).
+// Os IDs dos bancos são preenchidos uma única vez, depois de rodar o workflow
+// "Setup Cloudflare" (veja o README).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "residencialchui",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+
+  // Desenvolvimento local (wrangler dev)
+  "vars": {
+    "AMBIENTE": "local",
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    "EMAIL_DEV": "sindico@local"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "residencialchui-local", "database_id": "local", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "ARQUIVOS", "bucket_name": "residencialchui-local" }],
+
+  "env": {
+    "staging": {
+      "name": "residencialchui-staging",
+      "vars": {
+        "AMBIENTE": "staging",
+        "ACCESS_TEAM_DOMAIN": "PREENCHER.cloudflareaccess.com",
+        "ACCESS_AUD": "PREENCHER",
+        "EMAIL_DEV": ""
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "residencialchui-staging", "database_id": "PREENCHER", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "ARQUIVOS", "bucket_name": "residencialchui-staging" }]
+    },
+    "production": {
+      "name": "residencialchui",
+      "vars": {
+        "AMBIENTE": "production",
+        "ACCESS_TEAM_DOMAIN": "PREENCHER.cloudflareaccess.com",
+        "ACCESS_AUD": "PREENCHER",
+        "EMAIL_DEV": ""
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "residencialchui-prod", "database_id": "PREENCHER", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "ARQUIVOS", "bucket_name": "residencialchui-prod" }]
+    }
+  }
+}
