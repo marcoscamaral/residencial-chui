@@ -1,6 +1,6 @@
 // Configuração da Cloudflare (Workers + D1 + R2).
-// Os IDs dos bancos são preenchidos uma única vez, depois de rodar o workflow
-// "Setup Cloudflare" (veja o README).
+// ACCESS_TEAM_DOMAIN e ACCESS_AUD vazios = ninguém entra (o sistema responde
+// "acesso ainda não configurado") até o Cloudflare Access ser ativado.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "residencialchui",
@@ -25,12 +25,12 @@
       "name": "residencialchui-staging",
       "vars": {
         "AMBIENTE": "staging",
-        "ACCESS_TEAM_DOMAIN": "PREENCHER.cloudflareaccess.com",
-        "ACCESS_AUD": "PREENCHER",
+        "ACCESS_TEAM_DOMAIN": "",
+        "ACCESS_AUD": "",
         "EMAIL_DEV": ""
       },
       "d1_databases": [
-        { "binding": "DB", "database_name": "residencialchui-staging", "database_id": "PREENCHER", "migrations_dir": "migrations" }
+        { "binding": "DB", "database_name": "residencialchui-staging", "database_id": "423410d2-59a0-400e-b9fd-4d2e62b56527", "migrations_dir": "migrations" }
       ],
       "r2_buckets": [{ "binding": "ARQUIVOS", "bucket_name": "residencialchui-staging" }]
     },
@@ -38,12 +38,12 @@
       "name": "residencialchui",
       "vars": {
         "AMBIENTE": "production",
-        "ACCESS_TEAM_DOMAIN": "PREENCHER.cloudflareaccess.com",
-        "ACCESS_AUD": "PREENCHER",
+        "ACCESS_TEAM_DOMAIN": "",
+        "ACCESS_AUD": "",
         "EMAIL_DEV": ""
       },
       "d1_databases": [
-        { "binding": "DB", "database_name": "residencialchui-prod", "database_id": "PREENCHER", "migrations_dir": "migrations" }
+        { "binding": "DB", "database_name": "residencialchui-prod", "database_id": "54ee1ab3-9559-4091-8362-445ef3eec249", "migrations_dir": "migrations" }
       ],
       "r2_buckets": [{ "binding": "ARQUIVOS", "bucket_name": "residencialchui-prod" }]
     }

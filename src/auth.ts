@@ -16,6 +16,11 @@ export const autenticar: MiddlewareHandler<Ambiente> = async (c, next) => {
     return next();
   }
 
+  // Falha fechada: sem Access configurado, ninguém entra.
+  if (!c.env.ACCESS_TEAM_DOMAIN || !c.env.ACCESS_AUD) {
+    return c.text("Acesso ainda não configurado", 503);
+  }
+
   const token = c.req.header("Cf-Access-Jwt-Assertion");
   if (!token) return c.text("Acesso não autorizado", 401);
 
