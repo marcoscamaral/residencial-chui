@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.local.sql
+# Extratos reais e dados pessoais nunca entram no repositório
+extratos/
+*.real.ofx
