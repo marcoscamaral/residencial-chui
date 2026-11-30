@@ -54,7 +54,9 @@ npx wrangler d1 execute DB --local --command \
    - `CLOUDFLARE_ACCOUNT_ID`: ID da conta (aparece na lateral do painel da Cloudflare).
 2. **Actions > Setup Cloudflare > Run workflow**: cria os bancos e buckets de staging e produção e mostra os IDs no resumo.
 3. **Preencher `wrangler.jsonc`**: os `database_id` de cada ambiente (PR normal).
-4. **Cloudflare Access** (Zero Trust, plano Free): ativar Access no Worker (Settings > Domains & Routes > Enable Cloudflare Access), método One-time PIN, política liberando os e-mails dos moradores. Copiar o *team domain* e o *AUD* da aplicação para `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` no `wrangler.jsonc`.
+4. **Cloudflare Access** (Zero Trust, plano Free): no Worker, aba **Access** > *Protect this Worker behind Access* (escopo *All traffic*). Na aplicação criada (Zero Trust > Access controls > Applications): política *Allow* com **Emails** dos moradores e login só por **One-time PIN**. Copiar o *team domain* e o *AUD* (aparecem na aba Access do Worker) para `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD` no `wrangler.jsonc`.
+   - Staging: feito (`pulsotech.cloudflareaccess.com`). Produção: pendente.
+5. **Actions > Cadastrar síndico > Run workflow**: informa ambiente, e-mail e nome; cria o usuário com perfil SINDICO no banco. O e-mail precisa estar também na política do Access.
 
 ## Fluxo de trabalho
 

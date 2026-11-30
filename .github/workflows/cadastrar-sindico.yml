@@ -1,0 +1,67 @@
+name: Cadastrar síndico
+
+# Rodar manualmente (Actions > Cadastrar síndico > Run workflow).
+# Cria (ou reativa) o usuário com perfil SINDICO no banco do ambiente escolhido.
+# O e-mail também precisa estar liberado na política do Cloudflare Access.
+# E-mail e nome entram só como parâmetro da execução; nada vai para o repositório.
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: "Ambiente"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      email:
+        description: "E-mail do síndico (o mesmo usado no login por código)"
+        required: true
+        type: string
+      nome:
+        description: "Nome exibido no sistema"
+        required: true
+        type: string
+
+jobs:
+  cadastrar:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AMBIENTE: ${{ inputs.ambiente }}
+      EMAIL: ${{ inputs.email }}
+      NOME: ${{ inputs.nome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validar dados
+        run: |
+          set -euo pipefail
+          email=$(printf '%s' "$EMAIL" | tr '[:upper:]' '[:lower:]' | xargs)
+          nome=$(printf '%s' "$NOME" | xargs)
+          if ! printf '%s' "$email" | grep -Eq '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'; then
+            echo "::error::E-mail inválido"; exit 1
+          fi
+          if [ -z "$nome" ] || [ ${#nome} -gt 80 ] || printf '%s' "$nome" | grep -q "[;\\\\]"; then
+            echo "::error::Nome vazio, longo demais ou com caracteres não permitidos"; exit 1
+          fi
+          # Aspas simples são escapadas para o SQL ('' dentro da string)
+          echo "EMAIL_SQL=${email}" >> "$GITHUB_ENV"
+          echo "NOME_SQL=${nome//\'/\'\'}" >> "$GITHUB_ENV"
+      - name: Migrations do banco
+        run: npx wrangler d1 migrations apply DB --remote --env "$AMBIENTE"
+      - name: Cadastrar
+        run: |
+          set -euo pipefail
+          npx wrangler d1 execute DB --remote --env "$AMBIENTE" --command "
+            INSERT INTO usuario (email, nome, perfil, unidade_id, ativo)
+            VALUES ('${EMAIL_SQL}', '${NOME_SQL}', 'SINDICO', NULL, 1)
+            ON CONFLICT(email) DO UPDATE SET nome = excluded.nome, perfil = 'SINDICO', ativo = 1;
+            INSERT INTO auditoria (usuario_id, acao, entidade, depois)
+            SELECT id, 'CADASTRAR_SINDICO', 'usuario', json_object('id', id, 'perfil', perfil, 'origem', 'workflow')
+            FROM usuario WHERE email = '${EMAIL_SQL}';"
+          echo "Síndico cadastrado em **${AMBIENTE}**." >> "$GITHUB_STEP_SUMMARY"
