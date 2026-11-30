@@ -21,13 +21,25 @@ jobs:
       - run: npm ci
       - name: Criar bancos D1
         run: |
+          set -euo pipefail
+          # Falha aqui, com erro claro, se o token não tiver Account > D1 > Edit
+          existentes=$(npx wrangler d1 list --json)
           for db in residencialchui-staging residencialchui-prod; do
-            npx wrangler d1 create "$db" || echo "$db já existe"
+            if echo "$existentes" | jq -e --arg n "$db" 'any(.[]; .name == $n)' > /dev/null; then
+              echo "$db já existe"
+            else
+              npx wrangler d1 create "$db"
+            fi
           done
           echo "## Bancos D1" >> "$GITHUB_STEP_SUMMARY"
           npx wrangler d1 list --json | jq -r '.[] | select(.name|startswith("residencialchui")) | "- \(.name): `\(.uuid)`"' >> "$GITHUB_STEP_SUMMARY"
       - name: Criar buckets R2
         run: |
+          set -uo pipefail
           for b in residencialchui-staging residencialchui-prod; do
-            npx wrangler r2 bucket create "$b" || echo "$b já existe"
+            if ! saida=$(npx wrangler r2 bucket create "$b" 2>&1); then
+              echo "$saida"
+              echo "$saida" | grep -qi "already exists" || exit 1
+              echo "$b já existe"
+            fi
           done
