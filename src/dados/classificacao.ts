@@ -1,4 +1,6 @@
 import {
+  CATEGORIA_A_CLASSIFICAR,
+  CONTA,
   planejarClassificacao,
   TIPOS_COMPROVANTE,
   type CategoriaRef,
@@ -104,6 +106,7 @@ interface Ativo {
   id: number;
   unidadeId: number | null;
   conta: number;
+  categoria: string;
 }
 
 /** Lançamentos ativos (não estornados) de uma linha, e o que depende deles (baixas, pagamentos de reembolso). */
@@ -111,7 +114,8 @@ async function dependencias(db: D1Database, linhaId: number) {
   const [ativos, baixas, pagamentos] = await db.batch([
     db
       .prepare(
-        `SELECT l.id, l.unidade_id AS unidadeId, l.conta_id AS conta FROM lancamento l
+        `SELECT l.id, l.unidade_id AS unidadeId, l.conta_id AS conta, c.nome AS categoria
+         FROM lancamento l JOIN categoria c ON c.id = l.categoria_id
          WHERE l.linha_extrato_id = ?1 AND l.estorno_de_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)`,
       )
@@ -211,22 +215,47 @@ export async function statementsDefinir(
     );
   }
 
-  // Estorno dos lançamentos anteriores (mesma data, ou data de correção se o mês fechou).
-  for (const a of dep.ativos) {
+  // Primeira classificação: o lançamento provisório ("A classificar") vira o definitivo, sem estorno.
+  // Já classificado: estorno dos lançamentos anteriores (mesma data, ou data de correção se o mês fechou) + novos.
+  const provisorio =
+    dep.ativos.length === 1 &&
+    dep.ativos[0]!.categoria === CATEGORIA_A_CLASSIFICAR &&
+    dep.ativos[0]!.conta === CONTA.CORRENTE &&
+    c.tipo !== "A_CLASSIFICAR" &&
+    !opcoes.dataCorrecao &&
+    plano[0]?.conta === CONTA.CORRENTE &&
+    plano[0]?.valor === linha.valor;
+
+  let novos = plano;
+  if (provisorio) {
+    const l = plano[0]!;
     stmts.push(
       db
         .prepare(
-          `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
-           SELECT l.conta_id, COALESCE(?2, l.data), l.tipo, l.categoria_id, -l.valor_centavos,
-                  substr('Estorno: ' || l.descricao_publica, 1, 80), 'OFX', l.id, ?3, l.unidade_id
-           FROM lancamento l WHERE l.id = ?1 AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
-             AND ${vale.replace("?9", "?4").replace("?10", "?5")}`,
+          `UPDATE lancamento SET tipo = ?2, categoria_id = (SELECT id FROM categoria WHERE nome = ?3), descricao_publica = ?4,
+                  unidade_id = ?5, criado_por = ?6
+           WHERE id = ?1 AND ${vale.replace("?9", "?7").replace("?10", "?8")}`,
         )
-        .bind(a.id, opcoes.dataCorrecao ?? null, usuarioId, linha.id, token),
+        .bind(dep.ativos[0]!.id, l.tipo, l.categoria, l.descricao, l.unidadeId, usuarioId, linha.id, token),
     );
+    novos = plano.slice(1);
+  } else {
+    for (const a of dep.ativos) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
+             SELECT l.conta_id, COALESCE(?2, l.data), l.tipo, l.categoria_id, -l.valor_centavos,
+                    substr('Estorno: ' || l.descricao_publica, 1, 80), 'OFX', l.id, ?3, l.unidade_id
+             FROM lancamento l WHERE l.id = ?1 AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
+               AND ${vale.replace("?9", "?4").replace("?10", "?5")}`,
+          )
+          .bind(a.id, opcoes.dataCorrecao ?? null, usuarioId, linha.id, token),
+      );
+    }
   }
 
-  for (const l of plano) {
+  for (const l of novos) {
     stmts.push(
       db
         .prepare(
@@ -322,7 +351,7 @@ export async function statementsDefinir(
   stmts.push(
     auditar(db, {
       usuarioId,
-      acao: opcoes.automatica ? "CLASSIFICAR_AUTOMATICO" : dep.ativos.length ? "RECLASSIFICAR" : "CLASSIFICAR",
+      acao: opcoes.automatica ? "CLASSIFICAR_AUTOMATICO" : provisorio || !dep.ativos.length ? "CLASSIFICAR" : "RECLASSIFICAR",
       entidade: "linha_extrato",
       antes: dep.ativos.length ? { lancamentos: dep.ativos.map((a) => a.id), baixasDesfeitas: dep.baixas.map((b) => b.baixa) } : undefined,
       depois: { linha: linha.id, classificacao: c, lancamentos: plano, ...(pagamentos.length ? { reembolsos: pagamentos } : {}) },
