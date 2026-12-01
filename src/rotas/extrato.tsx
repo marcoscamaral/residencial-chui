@@ -1,10 +1,13 @@
 import { Hono } from "hono";
 import type { Ambiente } from "../types";
-import { Layout } from "../web/layout";
+import { Aviso, Layout } from "../web/layout";
 import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { ordenarPorPeriodo } from "../domain/importacao";
 import type { ExtratoOfx } from "../domain/ofx";
+import { CATEGORIA_CONTRIBUICAO, CATEGORIAS_SPRINT_3, validarComprovante, type Classificacao } from "../domain/classificacao";
+import { listarCategorias } from "../dados/categorias";
+import { classificarLinha, listarPendentes, obterLinha, proximaPendente, type ArquivoComprovante } from "../dados/classificacao";
 import { contarPendentes, importarExtrato, lerArquivo, ultimasImportacoes, type ResultadoImportacao } from "../dados/extrato";
 
 /** Extrato do banco (montado em /sindico/extrato; acesso só do síndico). */
@@ -34,9 +37,9 @@ extrato.get("/importar", async (c) => {
         </form>
       </section>
       {pendentes > 0 && (
-        <div class="aviso info">
-          {pendentes} {pendentes === 1 ? "linha aguarda" : "linhas aguardam"} classificação.
-        </div>
+        <a class="botao largo" href="/sindico/extrato/classificar">
+          Classificar {pendentes} {pendentes === 1 ? "linha" : "linhas"}
+        </a>
       )}
       <section class="cartao">
         <h2>Últimas importações</h2>
@@ -113,12 +116,201 @@ extrato.post("/importar", async (c) => {
         )}
       </div>
       {pendentes > 0 ? (
-        <div class="aviso info">
-          {pendentes} {pendentes === 1 ? "linha aguarda" : "linhas aguardam"} classificação.
-        </div>
+        <a class="botao largo" href="/sindico/extrato/classificar">
+          Classificar {pendentes} {pendentes === 1 ? "linha" : "linhas"}
+        </a>
       ) : (
         <div class="aviso ok">Nenhuma linha aguardando classificação.</div>
       )}
     </Layout>,
   );
+});
+
+// ===== Fila de classificação =====
+
+function Valor(props: { valor: number }) {
+  return (
+    <span class={`valor ${props.valor < 0 ? "despesa" : "receita"}`}>
+      {props.valor < 0 ? "− " : "+ "}
+      {formatarBRL(Math.abs(props.valor))}
+    </span>
+  );
+}
+
+extrato.get("/classificar", async (c) => {
+  const [linhas, total] = await Promise.all([listarPendentes(c.env.DB), contarPendentes(c.env.DB)]);
+  return c.html(
+    <Layout titulo="Classificar" aba="lancamentos">
+      <a class="voltar" href="/sindico">‹ Painel</a>
+      <header class="topo">
+        <div>
+          <span class="sub">Extrato</span>
+          <h1>Classificar</h1>
+        </div>
+        <span class="sub">{total} pendentes</span>
+      </header>
+      <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+      {total === 0 && <div class="aviso ok">Tudo classificado.</div>}
+      <div class="lista">
+        {linhas.map((l) => (
+          <a class="item linha" href={`/sindico/extrato/classificar/${l.id}`}>
+            <div>
+              <span class="titulo">{l.memo || "(sem descrição)"}</span>
+              <span class="pequeno">{formatarData(l.data)}</span>
+            </div>
+            <Valor valor={l.valor} />
+          </a>
+        ))}
+      </div>
+      {total > linhas.length && <span class="sub">Mostrando as {linhas.length} mais antigas.</span>}
+    </Layout>,
+  );
+});
+
+extrato.get("/classificar/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const linha = Number.isInteger(id) ? await obterLinha(c.env.DB, id) : null;
+  if (!linha) return c.notFound();
+  const categorias = (await listarCategorias(c.env.DB)).filter(
+    (k) => k.nome !== CATEGORIA_CONTRIBUICAO && !CATEGORIAS_SPRINT_3.has(k.nome),
+  );
+  const credito = linha.valor > 0;
+  const opcoes = (tipo: string) => categorias.filter((k) => k.tipo === tipo);
+
+  return c.html(
+    <Layout titulo="Classificar linha" aba="lancamentos">
+      <a class="voltar" href="/sindico/extrato/classificar">‹ Fila</a>
+      <h1>Classificar</h1>
+      <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+
+      <section class="cartao">
+        <div class="linha">
+          <div>
+            <span class="titulo">{formatarData(linha.data)}</span>
+            <span class="pequeno">Descrição no extrato (só o síndico vê)</span>
+          </div>
+          <Valor valor={linha.valor} />
+        </div>
+        <div class="aviso info" style="word-break:break-word">{linha.memo || "(sem descrição)"}</div>
+        {linha.status !== "A_CLASSIFICAR" && (
+          <div class="aviso ok">Linha já {linha.status === "IGNORADA" ? "ignorada" : "classificada"}.</div>
+        )}
+      </section>
+
+      {linha.status === "A_CLASSIFICAR" && (
+        <>
+          {credito && (
+            <details class="cartao" open>
+              <summary><h2 style="display:inline">Contribuição de uma casa</h2></summary>
+              <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+                <input type="hidden" name="tipo" value="CONTRIBUICAO" />
+                <label>
+                  Casa
+                  <select name="unidade" required>
+                    <option value="">Escolha…</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                      <option value={String(n)}>Casa {n}</option>
+                    ))}
+                  </select>
+                </label>
+                <span class="pequeno">A baixa por mês de referência é feita na tela de Cobranças (Sprint 3).</span>
+                <button class="botao" type="submit">Confirmar</button>
+              </form>
+            </details>
+          )}
+
+          <details class="cartao" open={!credito}>
+            <summary><h2 style="display:inline">{credito ? "Outra receita" : "Despesa"}</h2></summary>
+            <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`} enctype="multipart/form-data">
+              <input type="hidden" name="tipo" value={credito ? "RECEITA" : "DESPESA"} />
+              <label>
+                Categoria
+                <select name="categoria" required>
+                  <option value="">Escolha…</option>
+                  {opcoes(credito ? "RECEITA" : "DESPESA").map((k) => (
+                    <option value={k.nome}>{k.nome}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Descrição para os moradores
+                <input type="text" name="descricao" maxlength={80} placeholder="Ex.: Limpeza das áreas comuns" />
+              </label>
+              {!credito && (
+                <label>
+                  Comprovante (PDF ou foto)
+                  <input type="file" name="comprovante" accept="application/pdf,image/*" />
+                </label>
+              )}
+              <span class="pequeno">Não coloque nomes de moradores na descrição: ela aparece para todos.</span>
+              <button class="botao" type="submit">Confirmar</button>
+            </form>
+          </details>
+
+          <details class="cartao">
+            <summary><h2 style="display:inline">Movimentação entre contas</h2></summary>
+            <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+              <input type="hidden" name="tipo" value="MOVIMENTACAO" />
+              <label>
+                Tipo
+                <select name="categoria" required>
+                  <option value="">Escolha…</option>
+                  {opcoes("MOVIMENTACAO").map((k) => (
+                    <option value={k.nome}>{k.nome}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Descrição para os moradores
+                <input type="text" name="descricao" maxlength={80} />
+              </label>
+              <button class="botao" type="submit">Confirmar</button>
+            </form>
+          </details>
+
+          <details class="cartao">
+            <summary><h2 style="display:inline">Ignorar esta linha</h2></summary>
+            <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+              <input type="hidden" name="tipo" value="IGNORAR" />
+              <label>
+                Motivo
+                <input type="text" name="motivo" required minlength={3} maxlength={200} />
+              </label>
+              <span class="pequeno">Linha ignorada não entra no caixa e vai aparecer como diferença na conciliação.</span>
+              <button class="botao secundario" type="submit">Ignorar</button>
+            </form>
+          </details>
+        </>
+      )}
+    </Layout>,
+  );
+});
+
+extrato.post("/classificar/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.notFound();
+  const form = await c.req.parseBody();
+  const tipo = String(form.tipo ?? "");
+  let classificacao: Classificacao;
+  if (tipo === "CONTRIBUICAO") classificacao = { tipo, unidadeId: Number(form.unidade) };
+  else if (tipo === "IGNORAR") classificacao = { tipo, motivo: String(form.motivo ?? "") };
+  else if (tipo === "RECEITA" || tipo === "DESPESA" || tipo === "MOVIMENTACAO")
+    classificacao = { tipo, categoria: String(form.categoria ?? ""), descricao: String(form.descricao ?? "") };
+  else return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent("Opção inválida.")}`, 303);
+
+  let comprovante: ArquivoComprovante | undefined;
+  const arquivo = form.comprovante;
+  if (arquivo instanceof File && arquivo.size > 0) {
+    const erro = validarComprovante(arquivo);
+    if (erro) return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent(erro)}`, 303);
+    comprovante = { nome: arquivo.name, type: arquivo.type, bytes: await arquivo.arrayBuffer() };
+  }
+
+  const r = await classificarLinha(c.env, id, classificacao, c.get("usuario")!.id, comprovante);
+  if (!r.ok) return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
+
+  const linha = (await obterLinha(c.env.DB, id))!;
+  const proxima = await proximaPendente(c.env.DB, linha);
+  const ok = encodeURIComponent(tipo === "IGNORAR" ? "Linha ignorada." : "Linha classificada.");
+  return c.redirect(proxima ? `/sindico/extrato/classificar/${proxima}?ok=${ok}` : `/sindico/extrato/classificar?ok=${ok}`, 303);
 });

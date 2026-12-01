@@ -7,6 +7,7 @@ import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/cal
 import { formatarBRL } from "../domain/dinheiro";
 import { casas } from "./casas";
 import { extrato } from "./extrato";
+import { obterComprovante } from "../dados/classificacao";
 
 /** Rotas do síndico: tudo em /sindico/*, bloqueado para morador. */
 export const sindico = new Hono<Ambiente>();
@@ -127,6 +128,22 @@ sindico.get("/", async (c) => {
 
 sindico.route("/casas", casas);
 sindico.route("/extrato", extrato);
+
+/** Comprovante de um lançamento (arquivo privado no R2). */
+sindico.get("/comprovantes/:lancamento", async (c) => {
+  const id = Number(c.req.param("lancamento"));
+  const comp = Number.isInteger(id) ? await obterComprovante(c.env.DB, id) : null;
+  const obj = comp ? await c.env.ARQUIVOS.get(comp.arquivo_path) : null;
+  if (!comp || !obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": comp.content_type,
+      "Content-Disposition": "inline",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+});
 
 /** Telas das próximas sprints. */
 const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
