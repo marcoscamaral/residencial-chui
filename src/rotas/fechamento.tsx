@@ -111,7 +111,7 @@ fechamento.get("/", async (c) => {
             <span class="pequeno">Receitas e despesas somam todas as contas; movimentações entre contas não entram.</span>
           </section>
 
-          <form class="lista" method="post" action={`/sindico/fechamento/${competencia}`}>
+          <form class="lista" method="post" action={`/sindico/fechamento/${competencia}`} onsubmit="this.querySelector('[type=submit]').disabled = true">
             <section class="cartao">
               <h2>Conferência</h2>
               {p!.itens.map((i) => (
