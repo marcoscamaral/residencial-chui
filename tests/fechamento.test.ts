@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checklistFechamento, lerValor, rendimentoDaAplicacao, ultimoDiaDoMes } from "../src/domain/fechamento";
+import { checklistFechamento, lerValor, mesesDoSemestre, nomeDoSemestre, rendimentoDaAplicacao, semestreDe, semestrePronto, ultimoDiaDoMes } from "../src/domain/fechamento";
 
 const base = {
   competencia: "2026-06",
@@ -51,5 +51,23 @@ describe("fundo de reserva", () => {
     expect(lerValor("10000")).toBe(1000000);
     expect(lerValor("")).toBeUndefined();
     expect(lerValor("abc")).toBeUndefined();
+  });
+});
+
+describe("fechamento semestral (RN10)", () => {
+  it("semestre do mês e seus meses", () => {
+    expect(semestreDe("2025-06")).toBe("2025-1");
+    expect(semestreDe("2025-07")).toBe("2025-2");
+    expect(mesesDoSemestre("2026-2")).toEqual(["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+    expect(nomeDoSemestre("2025-1")).toBe("1º semestre (jan–jun) de 2025");
+  });
+
+  it("pronto só com todos os meses fechados, incluindo o último", () => {
+    const meses = mesesDoSemestre("2025-1").map((c) => ({ competencia: c, status: "FECHADA" as const }));
+    expect(semestrePronto("2025-1", meses)).toBe(true);
+    expect(semestrePronto("2025-1", meses.map((m, i) => (i === 3 ? { ...m, status: "ABERTA" as const } : m)))).toBe(false);
+    expect(semestrePronto("2025-1", meses.slice(0, 5))).toBe(false);
+    // sistema começou no meio do semestre: valem os meses existentes
+    expect(semestrePronto("2025-1", meses.slice(2))).toBe(true);
   });
 });

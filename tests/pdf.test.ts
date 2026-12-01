@@ -31,3 +31,27 @@ describe("PDF mensal", () => {
     expect(doc.getTitle()).toBe("Prestação de contas · Junho 2026");
   });
 });
+
+describe("PDF semestral", () => {
+  it("gera PDF com gráfico e tabelas", async () => {
+    const { pdfSemestral } = await import("../src/pdf/semestral");
+    const meses = ["2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06"].map((c, i) => ({ ...r, competencia: c, receitas: 100000 + i * 1000 }));
+    const bytes = await pdfSemestral(
+      {
+        semestre: "2025-1",
+        meses,
+        contas: r.contas,
+        receitas: meses.reduce((s, m) => s + m.receitas, 0),
+        despesas: meses.reduce((s, m) => s + m.despesas, 0),
+        despesasPorCategoria: [{ categoria: "Limpeza", valor: 210000 }],
+        maioresGastos: [{ data: "2025-03-10", descricao: "Reforma", categoria: "Obras e melhorias", valor: 450000 }],
+        contribuicoes: { pagas: 50, total: 54, emAberto: 48000 },
+        reembolsos: 18000,
+        chamadasExtras: 0,
+      },
+      "2025-07-03",
+    );
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getTitle()).toBe("Prestação de contas · 1º semestre (jan–jun) de 2025");
+  });
+});
