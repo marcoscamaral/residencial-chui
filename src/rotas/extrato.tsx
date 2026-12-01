@@ -7,7 +7,19 @@ import { ordenarPorPeriodo } from "../domain/importacao";
 import type { ExtratoOfx } from "../domain/ofx";
 import { CATEGORIA_CONTRIBUICAO, CATEGORIAS_SPRINT_3, validarComprovante, type Classificacao } from "../domain/classificacao";
 import { listarCategorias } from "../dados/categorias";
-import { classificarLinha, listarPendentes, obterLinha, proximaPendente, type ArquivoComprovante } from "../dados/classificacao";
+import {
+  carregarContexto,
+  classificarLinha,
+  confirmarSugestoes,
+  listarPendentes,
+  obterLinha,
+  proximaPendente,
+  sugestaoPara,
+  TAMANHO_MAXIMO_LOTE,
+  type ArquivoComprovante,
+} from "../dados/classificacao";
+import type { Sugestao } from "../domain/sugestao";
+import { resumirMemo } from "../domain/pix";
 import { contarPendentes, importarExtrato, lerArquivo, ultimasImportacoes, type ResultadoImportacao } from "../dados/extrato";
 
 /** Extrato do banco (montado em /sindico/extrato; acesso só do síndico). */
@@ -128,6 +140,35 @@ extrato.post("/importar", async (c) => {
 
 // ===== Fila de classificação =====
 
+function textoSugestao(s: Sugestao): string {
+  const c = s.classificacao;
+  if (!c) return s.motivo;
+  const o =
+    c.tipo === "CONTRIBUICAO" ? `Contribuição · Casa ${c.unidadeId}` : c.tipo === "IGNORAR" ? "Ignorar" : `${c.categoria} · “${c.descricao}”`;
+  return `${o} (${s.motivo})`;
+}
+
+/** Campos ocultos para confirmar a sugestão com um clique. */
+function CamposSugestao(props: { c: Classificacao }) {
+  const c = props.c;
+  if (c.tipo === "CONTRIBUICAO")
+    return (
+      <>
+        <input type="hidden" name="tipo" value="CONTRIBUICAO" />
+        <input type="hidden" name="unidade" value={String(c.unidadeId)} />
+        <input type="hidden" name="aprender_pagador" value="1" />
+      </>
+    );
+  if (c.tipo === "IGNORAR") return <input type="hidden" name="tipo" value="IGNORAR" />;
+  return (
+    <>
+      <input type="hidden" name="tipo" value={c.tipo} />
+      <input type="hidden" name="categoria" value={c.categoria} />
+      <input type="hidden" name="descricao" value={c.descricao} />
+    </>
+  );
+}
+
 function Valor(props: { valor: number }) {
   return (
     <span class={`valor ${props.valor < 0 ? "despesa" : "receita"}`}>
@@ -138,7 +179,14 @@ function Valor(props: { valor: number }) {
 }
 
 extrato.get("/classificar", async (c) => {
-  const [linhas, total] = await Promise.all([listarPendentes(c.env.DB), contarPendentes(c.env.DB)]);
+  const [linhas, total, ctx] = await Promise.all([
+    listarPendentes(c.env.DB),
+    contarPendentes(c.env.DB),
+    carregarContexto(c.env.DB),
+  ]);
+  const itens = linhas.map((l) => ({ l, s: sugestaoPara(l, ctx) }));
+  const comSugestao = itens.filter((i) => i.s?.classificacao);
+  const marcadas = new Set(comSugestao.filter((i) => !i.s!.conferir).slice(0, TAMANHO_MAXIMO_LOTE));
   return c.html(
     <Layout titulo="Classificar" aba="lancamentos">
       <a class="voltar" href="/sindico">‹ Painel</a>
@@ -151,20 +199,55 @@ extrato.get("/classificar", async (c) => {
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
       {total === 0 && <div class="aviso ok">Tudo classificado.</div>}
-      <div class="lista">
-        {linhas.map((l) => (
-          <a class="item linha" href={`/sindico/extrato/classificar/${l.id}`}>
-            <div>
-              <span class="titulo">{l.memo || "(sem descrição)"}</span>
+      <form method="post" action="/sindico/extrato/classificar/lote" class="lista">
+        {comSugestao.length > 0 && (
+          <div class="aviso info">
+            {comSugestao.length} {comSugestao.length === 1 ? "linha tem" : "linhas têm"} sugestão. As marcadas com “Confira”
+            vêm desmarcadas. Revise, ajuste as marcações e confirme (até {TAMANHO_MAXIMO_LOTE} por vez).
+          </div>
+        )}
+        {itens.map(({ l, s }, i) => (
+          <div class="item linha">
+            {s?.classificacao && (
+              <input
+                type="checkbox"
+                name="ids"
+                value={String(l.id)}
+                checked={marcadas.has(itens[i]!)}
+                aria-label="Confirmar sugestão"
+                style="width:20px;height:20px;flex:none"
+              />
+            )}
+            <a href={`/sindico/extrato/classificar/${l.id}`} style="flex:1;min-width:0;text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:2px">
+              <span class="titulo" style="word-break:break-word">{resumirMemo(l.memo) || "(sem descrição)"}</span>
               <span class="pequeno">{formatarData(l.data)}</span>
-            </div>
+              {s && (
+                <span class={s.classificacao && !s.conferir ? "pequeno receita" : "pequeno atencao"}>
+                  {s.classificacao ? (s.conferir ? "Confira: " : "Sugestão: ") : ""}
+                  {textoSugestao(s)}
+                </span>
+              )}
+            </a>
             <Valor valor={l.valor} />
-          </a>
+          </div>
         ))}
-      </div>
+        {comSugestao.length > 0 && (
+          <button class="botao largo" type="submit">
+            Confirmar sugestões marcadas
+          </button>
+        )}
+      </form>
       {total > linhas.length && <span class="sub">Mostrando as {linhas.length} mais antigas.</span>}
     </Layout>,
   );
+});
+
+extrato.post("/classificar/lote", async (c) => {
+  const form = await c.req.parseBody({ all: true });
+  const ids = ([] as unknown[]).concat(form.ids ?? []).map(Number).filter(Number.isInteger);
+  const r = await confirmarSugestoes(c.env.DB, ids, c.get("usuario")!.id);
+  const msg = `${r.confirmadas} ${r.confirmadas === 1 ? "linha classificada" : "linhas classificadas"}.`;
+  return c.redirect(`/sindico/extrato/classificar?ok=${encodeURIComponent(msg)}`, 303);
 });
 
 extrato.get("/classificar/:id", async (c) => {
@@ -176,6 +259,7 @@ extrato.get("/classificar/:id", async (c) => {
   );
   const credito = linha.valor > 0;
   const opcoes = (tipo: string) => categorias.filter((k) => k.tipo === tipo);
+  const sugestao = linha.status === "A_CLASSIFICAR" ? sugestaoPara(linha, await carregarContexto(c.env.DB)) : undefined;
 
   return c.html(
     <Layout titulo="Classificar linha" aba="lancamentos">
@@ -197,10 +281,23 @@ extrato.get("/classificar/:id", async (c) => {
         )}
       </section>
 
+      {sugestao && (
+        <section class="cartao">
+          <h2>{sugestao.classificacao ? (sugestao.conferir ? "Sugestão (confira)" : "Sugestão") : "Atenção"}</h2>
+          <span class={sugestao.classificacao ? "sub" : "sub atencao"}>{textoSugestao(sugestao)}</span>
+          {sugestao.classificacao && (
+            <form method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+              <CamposSugestao c={sugestao.classificacao} />
+              <button class="botao largo" type="submit">Confirmar sugestão</button>
+            </form>
+          )}
+        </section>
+      )}
+
       {linha.status === "A_CLASSIFICAR" && (
         <>
           {credito && (
-            <details class="cartao" open>
+            <details class="cartao" open={!sugestao?.classificacao}>
               <summary><h2 style="display:inline">Contribuição de uma casa</h2></summary>
               <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
                 <input type="hidden" name="tipo" value="CONTRIBUICAO" />
@@ -213,13 +310,17 @@ extrato.get("/classificar/:id", async (c) => {
                     ))}
                   </select>
                 </label>
+                <label style="flex-direction:row;align-items:center;gap:8px;font-weight:400">
+                  <input type="checkbox" name="aprender_pagador" value="1" checked style="width:18px;height:18px" />
+                  Cadastrar quem pagou como pagador desta casa
+                </label>
                 <span class="pequeno">A baixa por mês de referência é feita na tela de Cobranças (Sprint 3).</span>
                 <button class="botao" type="submit">Confirmar</button>
               </form>
             </details>
           )}
 
-          <details class="cartao" open={!credito}>
+          <details class="cartao" open={!credito && !sugestao?.classificacao}>
             <summary><h2 style="display:inline">{credito ? "Outra receita" : "Despesa"}</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`} enctype="multipart/form-data">
               <input type="hidden" name="tipo" value={credito ? "RECEITA" : "DESPESA"} />
@@ -306,11 +407,14 @@ extrato.post("/classificar/:id", async (c) => {
     comprovante = { nome: arquivo.name, type: arquivo.type, bytes: await arquivo.arrayBuffer() };
   }
 
-  const r = await classificarLinha(c.env, id, classificacao, c.get("usuario")!.id, comprovante);
+  const r = await classificarLinha(c.env, id, classificacao, c.get("usuario")!.id, {
+    comprovante,
+    aprenderPagador: form.aprender_pagador === "1",
+  });
   if (!r.ok) return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
 
   const linha = (await obterLinha(c.env.DB, id))!;
   const proxima = await proximaPendente(c.env.DB, linha);
-  const ok = encodeURIComponent(tipo === "IGNORAR" ? "Linha ignorada." : "Linha classificada.");
+  const ok = encodeURIComponent(`${tipo === "IGNORAR" ? "Linha ignorada." : "Linha classificada."}${r.aprendeu ? ` ${r.aprendeu}` : ""}`);
   return c.redirect(proxima ? `/sindico/extrato/classificar/${proxima}?ok=${ok}` : `/sindico/extrato/classificar?ok=${ok}`, 303);
 });
