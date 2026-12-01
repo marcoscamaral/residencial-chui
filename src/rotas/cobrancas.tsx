@@ -44,7 +44,10 @@ cobrancas.get("/", async (c) => {
     <Layout titulo="Cobranças" aba="cobrancas">
       <header class="topo">
         <h1>Cobranças</h1>
-        <a class="botao secundario" href="/sindico/reembolsos">Reembolsos</a>
+        <div style="display:flex;flex-direction:row;gap:8px">
+          <a class="botao secundario" href="/sindico/reembolsos">Reembolsos</a>
+          <a class="botao secundario" href="/sindico/pendencias">Pendências</a>
+        </div>
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 

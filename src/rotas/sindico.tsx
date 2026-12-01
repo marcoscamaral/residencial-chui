@@ -11,6 +11,7 @@ import { lancamentos } from "./lancamentos";
 import { contribuicoes } from "./contribuicoes";
 import { cobrancas } from "./cobrancas";
 import { reembolsos } from "./reembolsos";
+import { pendenciasRotas } from "./pendencias";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
@@ -164,6 +165,7 @@ sindico.route("/lancamentos", lancamentos);
 sindico.route("/contribuicoes", contribuicoes);
 sindico.route("/cobrancas", cobrancas);
 sindico.route("/reembolsos", reembolsos);
+sindico.route("/pendencias", pendenciasRotas);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {

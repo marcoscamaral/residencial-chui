@@ -5,6 +5,8 @@ export interface Bindings {
   ACCESS_TEAM_DOMAIN: string;
   ACCESS_AUD: string;
   EMAIL_DEV: string;
+  /** Chave Pix do condomínio, exibida no extrato da casa (vazia = não exibe) */
+  CHAVE_PIX?: string;
 }
 
 export interface Variaveis {
