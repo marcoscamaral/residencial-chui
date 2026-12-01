@@ -3,6 +3,8 @@ import { autenticar } from "./auth";
 import type { Ambiente } from "./types";
 import { Layout } from "./web/layout";
 import { sindico } from "./rotas/sindico";
+import { garantirContribuicoes } from "./dados/contribuicoes";
+import { competenciaAtual } from "./domain/calendario";
 
 const app = new Hono<Ambiente>();
 
@@ -45,4 +47,10 @@ app.get("/", (c) => {
   );
 });
 
-export default app;
+/** Agendamento diário (Cron Trigger): cria as contribuições do mês novo no dia 1 (RN01). */
+async function agendado(_evento: ScheduledController, env: Ambiente["Bindings"]) {
+  const criadas = await garantirContribuicoes(env.DB, competenciaAtual());
+  if (criadas) console.log(`Contribuições criadas: ${criadas}`);
+}
+
+export default { fetch: app.fetch, scheduled: agendado } satisfies ExportedHandler<Ambiente["Bindings"]>;

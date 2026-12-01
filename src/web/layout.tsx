@@ -56,7 +56,7 @@ const CSS = `
   details > summary::-webkit-details-marker { display:none; }
   details > summary h2::after { content:' ›'; color:var(--sub); }
   details[open] > summary h2::after { content:''; }
-  input[type=text], input[type=email] { height:44px; border:1px solid #D5DAD3; border-radius:10px; padding:0 12px; font:15px Inter, system-ui, sans-serif; background:var(--branco); }
+  input[type=text], input[type=email], input[type=month], input[type=date], input[type=number] { height:44px; border:1px solid #D5DAD3; border-radius:10px; padding:0 12px; font:15px Inter, system-ui, sans-serif; background:var(--branco); }
   .aviso { border-radius:12px; padding:12px 14px; font-size:13px; line-height:1.45; }
   .aviso.erro { background:#FDECEA; color:#8A1C12; }
   .aviso.ok { background:#E6F2EC; color:var(--verde-escuro); }
