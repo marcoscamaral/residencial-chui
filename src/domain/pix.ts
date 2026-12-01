@@ -30,3 +30,12 @@ export function lerPix(memo: string): Pix | undefined {
   const doc = partes.find((p) => /^(•••\.\d{3}\.\d{3}-••|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})$/.test(p));
   return { direcao, nome, ...(doc ? { documento: doc } : {}) };
 }
+
+/** Versão curta do MEMO para listas do síndico: "Pix recebido · FULANO · •••.123.456-••". */
+export function resumirMemo(memo: string): string {
+  const pix = lerPix(memo);
+  if (!pix) return memo.trim();
+  return [pix.direcao === "recebido" ? "Pix recebido" : "Pix enviado", pix.nome || undefined, pix.documento]
+    .filter(Boolean)
+    .join(" · ");
+}
