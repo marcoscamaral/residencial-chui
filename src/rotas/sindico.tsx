@@ -7,6 +7,9 @@ import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/cal
 import { formatarBRL } from "../domain/dinheiro";
 import { casas } from "./casas";
 import { extrato } from "./extrato";
+import { lancamentos } from "./lancamentos";
+import { conciliacoes } from "../dados/lancamentos";
+import { contarPendentes } from "../dados/extrato";
 import { obterComprovante } from "../dados/classificacao";
 
 /** Rotas do síndico: tudo em /sindico/*, bloqueado para morador. */
@@ -31,7 +34,12 @@ sindico.use("*", csrf());
 
 sindico.get("/", async (c) => {
   const competencia = competenciaAtual();
-  const r = await resumoPainel(c.env.DB, competencia);
+  const [r, pendentes, concs] = await Promise.all([
+    resumoPainel(c.env.DB, competencia),
+    contarPendentes(c.env.DB),
+    conciliacoes(c.env.DB),
+  ]);
+  const comDiferenca = concs.filter((m) => m.diferenca !== 0);
   const nomeMes = nomeDaCompetencia(competencia);
   const pct = r.contribuicoes.total ? Math.round((r.contribuicoes.quitadas / r.contribuicoes.total) * 100) : 0;
   const abertas = r.contribuicoes.total - r.contribuicoes.quitadas;
@@ -45,6 +53,24 @@ sindico.get("/", async (c) => {
         </div>
         <span class="sub">{nomeMes}</span>
       </header>
+
+      {pendentes > 0 && (
+        <a class="aviso info linha" href="/sindico/extrato/classificar" style="text-decoration:none">
+          <span>
+            {pendentes} {pendentes === 1 ? "linha do extrato aguarda" : "linhas do extrato aguardam"} classificação
+          </span>
+          <strong>Classificar ›</strong>
+        </a>
+      )}
+      {comDiferenca.length > 0 && (
+        <a class="aviso erro linha" href={`/sindico/lancamentos?mes=${comDiferenca[0]!.competencia}`} style="text-decoration:none">
+          <span>
+            Conciliação com diferença em {comDiferenca.length} {comDiferenca.length === 1 ? "mês" : "meses"} (desde{" "}
+            {nomeDaCompetencia(comDiferenca[0]!.competencia).toLowerCase()})
+          </span>
+          <strong>Ver ›</strong>
+        </a>
+      )}
 
       <section class="destaque" aria-label="Saldo em caixa">
         <span class="rot">Saldo em caixa (conta corrente)</span>
@@ -128,6 +154,7 @@ sindico.get("/", async (c) => {
 
 sindico.route("/casas", casas);
 sindico.route("/extrato", extrato);
+sindico.route("/lancamentos", lancamentos);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {
@@ -147,7 +174,6 @@ sindico.get("/comprovantes/:lancamento", async (c) => {
 
 /** Telas das próximas sprints. */
 const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
-  { rota: "/lancamentos", aba: "lancamentos", titulo: "Lançamentos", quando: "Sprint 2 (importação do extrato)" },
   { rota: "/cobrancas", aba: "cobrancas", titulo: "Cobranças", quando: "Sprint 3 (contribuições e baixa)" },
   { rota: "/fechamento", aba: "fechamento", titulo: "Fechamento", quando: "Sprint 4 (fechamento mensal e semestral)" },
 ];
