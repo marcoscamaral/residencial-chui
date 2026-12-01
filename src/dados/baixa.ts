@@ -1,10 +1,11 @@
 import { baixaAutomatica, planejarBaixa, type Fonte, type MesDevido, type PropostaAutomatica } from "../domain/baixa";
-import { competenciaAtual, type Competencia } from "../domain/calendario";
+import { competenciaAtual, hojeEmBrasilia, type Competencia } from "../domain/calendario";
 import { competencias, valorVigente } from "../domain/contribuicoes";
 import { mesVizinho } from "../domain/lancamentos";
 import { CATEGORIA_CONTRIBUICAO, CONTA } from "../domain/classificacao";
 import { auditar } from "./auditoria";
 import { garantirContribuicoes, listarVigencias } from "./contribuicoes";
+import { reembolsosAbertos, recalcularReembolsos } from "./reembolsos";
 
 /** Meses à frente que podem ser pagos adiantado. */
 export const MESES_ADIANTADOS = 12;
@@ -103,8 +104,10 @@ function statementsBaixa(
   quitacoes: { competencia: Competencia; chave: string; valor: number }[],
   meses: MesDaCasa[],
   usuarioId: number,
+  dataCompensacao?: string,
 ): D1PreparedStatement[] {
   const stmts: D1PreparedStatement[] = [];
+  const compensado = quitacoes.filter((q) => q.chave.startsWith("R")).reduce((s, q) => s + q.valor, 0);
   const usados = new Set(quitacoes.map((q) => q.competencia));
   for (const m of meses) {
     if (m.status === "FUTURO" && usados.has(m.competencia)) {
@@ -115,7 +118,23 @@ function statementsBaixa(
       );
     }
   }
-  stmts.push(db.prepare("INSERT INTO baixa (unidade_id, origem, criada_por) VALUES (?1, ?2, ?3)").bind(unidadeId, origem, usuarioId));
+  if (compensado > 0) {
+    // Parte da contribuição paga com o reembolso: receita sem caixa, que abate a conta Reembolsos a pagar (RN06).
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, criado_por, unidade_id)
+           VALUES (?1, ?2, 'RECEITA', (SELECT id FROM categoria WHERE nome = ?3), ?4, ?5, 'MANUAL', ?6, ?7)`,
+        )
+        .bind(CONTA.REEMBOLSOS, dataCompensacao ?? hojeEmBrasilia(), CATEGORIA_CONTRIBUICAO, compensado,
+              "Contribuição compensada com reembolso", usuarioId, unidadeId),
+      db
+        .prepare("INSERT INTO baixa (unidade_id, origem, criada_por, lancamento_compensacao_id) VALUES (?1, ?2, ?3, (SELECT MAX(id) FROM lancamento))")
+        .bind(unidadeId, origem, usuarioId),
+    );
+  } else {
+    stmts.push(db.prepare("INSERT INTO baixa (unidade_id, origem, criada_por) VALUES (?1, ?2, ?3)").bind(unidadeId, origem, usuarioId));
+  }
   for (const q of quitacoes) {
     const id = Number(q.chave.slice(1));
     const ehCredito = q.chave.startsWith("L");
@@ -137,19 +156,36 @@ function statementsBaixa(
 export async function registrarBaixa(
   db: D1Database,
   unidadeId: number,
-  escolha: { creditos: number[]; meses: Competencia[] },
+  escolha: { creditos: number[]; reembolsos?: number[]; meses: Competencia[] },
   usuarioId: number,
-): Promise<{ ok: true; sobra: number; meses: number } | { ok: false; erro: string }> {
-  const [creditos, meses] = await Promise.all([creditosSemBaixa(db, unidadeId), mesesDaCasa(db, unidadeId)]);
-  const fontes = creditos.filter((c) => escolha.creditos.includes(c.lancamentoId));
-  if (fontes.length !== new Set(escolha.creditos).size) return { ok: false, erro: "Crédito não encontrado ou já usado." };
+): Promise<{ ok: true; sobra: number; meses: number; compensado: number } | { ok: false; erro: string }> {
+  const [creditos, meses, abertos] = await Promise.all([
+    creditosSemBaixa(db, unidadeId),
+    mesesDaCasa(db, unidadeId),
+    reembolsosAbertos(db, unidadeId),
+  ]);
+  const doCredito = creditos.filter((c) => escolha.creditos.includes(c.lancamentoId));
+  if (doCredito.length !== new Set(escolha.creditos).size) return { ok: false, erro: "Crédito não encontrado ou já usado." };
+  const idsReembolso = escolha.reembolsos ?? [];
+  const doReembolso: Fonte[] = abertos
+    .filter((r) => idsReembolso.includes(r.id))
+    .map((r) => ({ chave: `R${r.id}`, data: r.data, disponivel: r.saldo }));
+  if (doReembolso.length !== new Set(idsReembolso).size) return { ok: false, erro: "Reembolso não encontrado ou já quitado." };
+  const fontes: Fonte[] = [...doCredito, ...doReembolso];
+  if (!fontes.length) return { ok: false, erro: "Escolha ao menos um crédito ou reembolso." };
   const escolhidos = meses.filter((m) => escolha.meses.includes(m.competencia));
   if (escolhidos.length !== new Set(escolha.meses).size) return { ok: false, erro: "Mês inválido." };
 
   const plano = planejarBaixa(escolhidos, fontes);
   if (!plano.ok) return plano;
-  await db.batch([...statementsBaixa(db, unidadeId, "MANUAL", plano.quitacoes, meses, usuarioId), recalcularCasa(db, unidadeId)]);
-  return { ok: true, sobra: plano.sobra, meses: escolhidos.length };
+  const dataPix = doCredito.map((c) => c.data).sort().at(-1);
+  await db.batch([
+    ...statementsBaixa(db, unidadeId, "MANUAL", plano.quitacoes, meses, usuarioId, dataPix),
+    recalcularCasa(db, unidadeId),
+    recalcularReembolsos(db, unidadeId),
+  ]);
+  const compensado = plano.quitacoes.filter((q) => q.chave.startsWith("R")).reduce((s, q) => s + q.valor, 0);
+  return { ok: true, sobra: plano.sobra, meses: escolhidos.length, compensado };
 }
 
 export interface PreviaAutomatica {
@@ -219,6 +255,17 @@ export async function baixasDaCasa(db: D1Database, unidadeId: number): Promise<B
 export function statementsDesfazer(db: D1Database, baixaIds: number[]): D1PreparedStatement[] {
   const ids = JSON.stringify(baixaIds);
   return [
+    // A receita compensada (sem caixa) é estornada, nunca apagada.
+    db
+      .prepare(
+        `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, unidade_id)
+         SELECT l.conta_id, l.data, l.tipo, l.categoria_id, -l.valor_centavos, substr('Estorno: ' || l.descricao_publica, 1, 80),
+                'MANUAL', l.id, l.unidade_id
+         FROM baixa b JOIN lancamento l ON l.id = b.lancamento_compensacao_id
+         WHERE b.id IN (SELECT value FROM json_each(?1))
+           AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)`,
+      )
+      .bind(ids),
     db.prepare("DELETE FROM quitacao WHERE baixa_id IN (SELECT value FROM json_each(?1))").bind(ids),
     db.prepare("DELETE FROM baixa WHERE id IN (SELECT value FROM json_each(?1))").bind(ids),
   ];
@@ -237,6 +284,7 @@ export async function desfazerBaixa(db: D1Database, unidadeId: number, baixaId: 
   await db.batch([
     ...statementsDesfazer(db, [baixaId]),
     recalcularCasa(db, unidadeId),
+    recalcularReembolsos(db, unidadeId),
     auditar(db, { usuarioId, acao: "DESFAZER_BAIXA", entidade: "baixa", antes }),
   ]);
   return true;

@@ -3,6 +3,7 @@ import { conciliar, planejarEstorno, type Conciliacao, type LancamentoBase } fro
 import { auditar } from "./auditoria";
 import { CONTA } from "./categorias";
 import { recalcularCasa, statementsDesfazer } from "./baixa";
+import { recalcularReembolsos } from "./reembolsos";
 
 export interface LancamentoTela extends LancamentoBase {
   categoria: string;
@@ -57,6 +58,26 @@ export async function estornar(
 
   const plano = planejarEstorno(dados.lancamento, dados.mesmaLinha, (c) => fechada.has(c));
   if (!plano.ok) return plano;
+  const ids = JSON.stringify(plano.estornos.map((e) => e.estornoDe));
+
+  // Regras de reembolso (RN06)
+  const [compensacao, reembolso] = await db.batch([
+    db.prepare("SELECT unidade_id AS unidade FROM baixa WHERE lancamento_compensacao_id IN (SELECT value FROM json_each(?1))").bind(ids),
+    db
+      .prepare(
+        `SELECT r.id, r.unidade_id AS unidade,
+                (SELECT COUNT(*) FROM reembolso_pagamento p WHERE p.reembolso_id = r.id)
+                + (SELECT COUNT(*) FROM quitacao q WHERE q.reembolso_id = r.id) AS usos
+         FROM reembolso r WHERE r.lancamento_despesa_id IN (SELECT value FROM json_each(?1))`,
+      )
+      .bind(ids),
+  ]);
+  const comp = compensacao!.results[0] as { unidade: number } | undefined;
+  if (comp) return { ok: false, erro: `Este lançamento é o abatimento de uma baixa: desfaça a baixa em Cobranças › Casa ${comp.unidade}.` };
+  const reemb = reembolso!.results[0] as { id: number; unidade: number; usos: number } | undefined;
+  if (reemb && reemb.usos > 0) {
+    return { ok: false, erro: "Este reembolso já foi pago ou abatido: estorne o pagamento ou desfaça a baixa antes." };
+  }
 
   // Cada estorno só entra se o original ainda não tiver estorno (protege contra clique duplo).
   const stmts: D1PreparedStatement[] = plano.estornos.map((e) =>
@@ -72,14 +93,27 @@ export async function estornar(
     stmts.push(db.prepare("UPDATE linha_extrato SET status = 'A_CLASSIFICAR' WHERE id = ?1").bind(plano.reabrirLinha));
   }
 
+  if (reemb) {
+    stmts.push(db.prepare("DELETE FROM reembolso WHERE id = ?1").bind(reemb.id));
+  }
+  // Pix de reembolso estornado deixa de abater o reembolso.
+  const pagos = await db
+    .prepare("SELECT DISTINCT r.unidade_id AS unidade FROM reembolso_pagamento p JOIN reembolso r ON r.id = p.reembolso_id WHERE p.lancamento_id IN (SELECT value FROM json_each(?1))")
+    .bind(ids)
+    .all<{ unidade: number }>();
+  if (pagos.results.length) {
+    stmts.push(db.prepare("DELETE FROM reembolso_pagamento WHERE lancamento_id IN (SELECT value FROM json_each(?1))").bind(ids));
+    for (const u of pagos.results) stmts.push(recalcularReembolsos(db, u.unidade));
+  }
+
   // Crédito estornado deixa de quitar meses: desfaz as baixas que o usaram (RN03).
   const baixas = await db
     .prepare("SELECT DISTINCT baixa_id AS baixa, unidade_id AS unidade FROM quitacao WHERE lancamento_id IN (SELECT value FROM json_each(?1))")
-    .bind(JSON.stringify(plano.estornos.map((e) => e.estornoDe)))
+    .bind(ids)
     .all<{ baixa: number; unidade: number }>();
   if (baixas.results.length) {
     stmts.push(...statementsDesfazer(db, baixas.results.map((b) => b.baixa)));
-    for (const u of new Set(baixas.results.map((b) => b.unidade))) stmts.push(recalcularCasa(db, u));
+    for (const u of new Set(baixas.results.map((b) => b.unidade))) stmts.push(recalcularCasa(db, u), recalcularReembolsos(db, u));
   }
   stmts.push(
     auditar(db, {
@@ -92,6 +126,7 @@ export async function estornar(
         estornos: plano.estornos,
         linhaReaberta: plano.reabrirLinha,
         baixasDesfeitas: baixas.results.map((b) => b.baixa),
+        ...(reemb ? { reembolsoCancelado: reemb.id } : {}),
       },
     }),
   );

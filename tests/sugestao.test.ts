@@ -56,6 +56,21 @@ describe("sugestões pontuais", () => {
     expect(s).toEqual({ motivo: expect.stringMatching(/reembolso/) });
   });
 
+  it("Pix enviado a pagador com reembolso em aberto vira pagamento de reembolso", () => {
+    const ctx = {
+      ...vazio(),
+      pagadores: [{ unidadeId: 8, nome: "FULANO", documento: null }],
+      reembolsosAbertos: [{ id: 1, unidadeId: 8, data: "2026-06-01", saldo: 18000 }],
+    };
+    const memo = "Transferência enviada pelo Pix - FULANO (Transferência enviada)";
+    expect(sugerir({ memo, valor: -18000, data: "2026-06-17" }, ctx)).toEqual({
+      classificacao: { tipo: "REEMBOLSO", unidadeId: 8 },
+      motivo: expect.stringMatching(/Casa 8/),
+    });
+    expect(sugerir({ memo, valor: -10000, data: "2026-06-17" }, ctx)).toMatchObject({ conferir: true, classificacao: { tipo: "REEMBOLSO" } });
+    expect(sugerir({ memo, valor: -20000, data: "2026-06-17" }, ctx)?.classificacao).toBeUndefined();
+  });
+
   it("padrões fixos e concessionárias", () => {
     expect(sugerir({ memo: "Pagamento de fatura", valor: -26244, data: "2026-02-05" }, vazio())?.classificacao).toMatchObject({ tipo: "MOVIMENTACAO", categoria: "Pagamento da fatura do cartão" });
     expect(sugerir({ memo: "Aplicação RDB", valor: -1000000, data: "2025-01-27" }, vazio())?.classificacao).toMatchObject({ categoria: "Aplicação / resgate do fundo de reserva" });

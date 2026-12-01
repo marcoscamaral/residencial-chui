@@ -7,6 +7,7 @@ import { formatarBRL } from "./dinheiro";
  * - Um crédito pode quitar vários meses (atrasados ou adiantados); vários créditos podem quitar o mesmo mês.
  * - Cada mês escolhido fica quitado por inteiro (pagamento parcial está fora do MVP).
  * - A sobra do último crédito fica como crédito da casa, para uma próxima baixa.
+ * - Reembolso a compensar (RN06) entra como fonte depois dos créditos: completa o mês sem caixa.
  * - Baixa de mês antigo muda só a contribuição; o caixa continua na data do Pix (RN02, RN04).
  */
 export interface MesDevido {
@@ -35,7 +36,10 @@ export function planejarBaixa(
   if (!meses.length) return { ok: false, erro: "Escolha ao menos um mês." };
   if (!fontes.length) return { ok: false, erro: "Escolha ao menos um crédito." };
   const ordMeses = [...meses].sort((a, b) => a.competencia.localeCompare(b.competencia));
-  const ordFontes = [...fontes].sort((a, b) => a.data.localeCompare(b.data) || a.chave.localeCompare(b.chave));
+  // Créditos (dinheiro) primeiro; o reembolso completa o que faltar e o saldo dele segue para os próximos meses.
+  const ordFontes = [...fontes].sort(
+    (a, b) => a.chave[0]!.localeCompare(b.chave[0]!) || a.data.localeCompare(b.data) || a.chave.localeCompare(b.chave),
+  );
   const devido = ordMeses.reduce((s, m) => s + m.devido, 0);
   const disponivel = ordFontes.reduce((s, f) => s + f.disponivel, 0);
   if (ordMeses.some((m) => m.devido <= 0)) return { ok: false, erro: "Algum mês escolhido já está quitado." };
@@ -58,8 +62,11 @@ export function planejarBaixa(
   }
   const usadas = new Set(quitacoes.map((q) => q.chave));
   const ociosa = ordFontes.find((f) => !usadas.has(f.chave));
-  if (ociosa) return { ok: false, erro: "Algum crédito escolhido não seria usado: desmarque-o." };
-  return { ok: true, quitacoes, sobra: disponivel - devido };
+  if (ociosa) return { ok: false, erro: "Algum crédito ou reembolso escolhido não seria usado: desmarque-o." };
+  // Sobra só conta para créditos em dinheiro; sobra de reembolso continua como saldo do reembolso.
+  const usadoEmCreditos = quitacoes.filter((q) => q.chave.startsWith("L")).reduce((s, q) => s + q.valor, 0);
+  const totalCreditos = ordFontes.filter((f) => f.chave.startsWith("L")).reduce((s, f) => s + f.disponivel, 0);
+  return { ok: true, quitacoes, sobra: totalCreditos - usadoEmCreditos };
 }
 
 export interface PropostaAutomatica {

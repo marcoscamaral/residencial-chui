@@ -1,6 +1,7 @@
 import type { Centavos } from "./dinheiro";
 import { lerPix, normalizarNome } from "./pix";
 import type { Classificacao, TipoLancamento } from "./classificacao";
+import type { ReembolsoAberto } from "./reembolsos";
 
 /**
  * Sugestão automática de classificação (o síndico sempre confirma).
@@ -8,7 +9,7 @@ import type { Classificacao, TipoLancamento } from "./classificacao";
  * Ordem:
  * 1. Pix recebido de pagador cadastrado → contribuição da casa (documento primeiro, depois nome).
  * 2. Padrões fixos do Nubank: pagamento de fatura, aplicação e resgate RDB.
- * 3. Pix enviado a pagador cadastrado → aviso de provável reembolso (Sprint 3), sem sugestão.
+ * 3. Pix enviado a pagador cadastrado → pagamento de reembolso da casa (se houver reembolso em aberto que cubra).
  * 4. Regra aprendida pelo favorecido (nome primeiro; documento com outro nome só como "confira").
  * 5. Concessionárias conhecidas (SABESP → Água; ENEL/Eletropaulo → Energia).
  * 6. "Débito em conta" (sem favorecido): mesmo valor já classificado; senão, início do mês → Água,
@@ -48,6 +49,8 @@ export interface ContextoSugestao {
   regras: Regra[];
   /** "Débito em conta" já classificados como despesa */
   debitosEmConta: DebitoClassificado[];
+  /** Reembolsos em aberto (RN06) */
+  reembolsosAbertos?: ReembolsoAberto[];
 }
 
 export interface LinhaSugestao {
@@ -144,10 +147,24 @@ export function sugerir(linha: LinhaSugestao, ctx: ContextoSugestao): Sugestao |
 
   const f = favorecido(memo);
   if (f) {
-    // 3. Pix para morador
+    // 3. Pix para morador: pagamento de reembolso
     if (pix?.direcao === "enviado") {
       const casa = casaDoPagador(f.nome, f.documento, ctx.pagadores);
-      if (casa !== undefined) return { motivo: `Pix para pagador da Casa ${casa}: provável reembolso (entra na Sprint 3)` };
+      if (casa !== undefined) {
+        const abertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.unidadeId === casa);
+        const total = abertos.reduce((s, r) => s + r.saldo, 0);
+        const valor = -linha.valor;
+        if (!abertos.length) {
+          return { motivo: `Pix para pagador da Casa ${casa}: provável reembolso. Registre antes a despesa paga pelo morador.` };
+        }
+        if (valor > total) return { motivo: `Pix para a Casa ${casa} maior que os reembolsos em aberto: confira` };
+        const exato = valor === total || abertos.some((r) => r.saldo === valor);
+        const s: Sugestao = {
+          classificacao: { tipo: "REEMBOLSO", unidadeId: casa },
+          motivo: exato ? `reembolso em aberto da Casa ${casa}` : `reembolso da Casa ${casa}, pagamento parcial: confira`,
+        };
+        return exato ? s : { ...s, conferir: true };
+      }
     }
     // 4. Regra aprendida
     const regra = porRegra(f, linha.valor, ctx.regras);
@@ -181,7 +198,7 @@ export function sugerir(linha: LinhaSugestao, ctx: ContextoSugestao): Sugestao |
 
 /** Regra a aprender quando o síndico classifica uma linha (só para favorecidos identificáveis). */
 export function regraAprendida(memo: string, c: Classificacao, descricaoGravada: string): Regra | undefined {
-  if (c.tipo === "CONTRIBUICAO" || c.tipo === "IGNORAR") return undefined;
+  if (c.tipo === "CONTRIBUICAO" || c.tipo === "REEMBOLSO" || c.tipo === "IGNORAR") return undefined;
   const f = favorecido(memo);
   if (!f) return undefined;
   return { nome: f.nome, documento: f.documento, tipo: c.tipo, categoria: c.categoria, descricao: descricaoGravada };
