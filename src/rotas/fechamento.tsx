@@ -14,6 +14,7 @@ import {
   proximoAFechar,
   semestresDoSistema,
 } from "../dados/fechamento";
+import { mesesPublicados, publicarAte } from "../dados/morador";
 
 /** Fechamento mensal (montado em /sindico/fechamento). */
 export const fechamento = new Hono<Ambiente>();
@@ -40,6 +41,35 @@ fechamento.get("/", async (c) => {
   const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : proximo;
   const fechados = meses.filter((m) => m.status === "FECHADA").reverse();
   const semestres = (await semestresDoSistema(c.env.DB, meses)).reverse();
+  const publicados = new Set(await mesesPublicados(c.env.DB));
+  const naoPublicados = meses.filter((m) => m.status === "FECHADA" && !publicados.has(m.competencia));
+  const SecaoPublicacao = () =>
+    fechados.length ? (
+      <section class="cartao">
+        <div class="cab">
+          <h2>Publicação aos moradores</h2>
+          <a class="acao" href="/morador?casa=1">Ver como morador</a>
+        </div>
+        <span class="sub">
+          {publicados.size} de {fechados.length} meses fechados publicados. O morador só vê meses publicados (RN14): publique o
+          histórico depois da janela de acerto, para que os relatórios já reflitam os pagamentos.
+        </span>
+        {naoPublicados.length > 0 && (
+          <form class="campos" method="post" action="/sindico/fechamento/publicar">
+            <label>
+              Publicar os meses fechados até
+              <select name="ate" required>
+                {[...naoPublicados].reverse().map((m) => (
+                  <option value={m.competencia}>{nomeDaCompetencia(m.competencia)}</option>
+                ))}
+              </select>
+            </label>
+            <span class="pequeno">Depois de publicado, o mês fica visível para todos os moradores.</span>
+            <button class="botao secundario" type="submit">Publicar</button>
+          </form>
+        )}
+      </section>
+    ) : null;
   const SecaoSemestres = () =>
     semestres.length ? (
       <section class="cartao">
@@ -72,6 +102,7 @@ fechamento.get("/", async (c) => {
         <h1>Fechamento</h1>
         <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
         <div class="aviso info">{meses.length ? "Todos os meses estão fechados." : "Ainda não há movimento para fechar."}</div>
+        <SecaoPublicacao />
         <SecaoSemestres />
       </Layout>,
     );
@@ -180,6 +211,7 @@ fechamento.get("/", async (c) => {
         </>
       )}
 
+      <SecaoPublicacao />
       <SecaoSemestres />
 
       {fechados.length > 0 && (
@@ -200,7 +232,7 @@ fechamento.get("/", async (c) => {
   );
 });
 
-fechamento.post("/:mes", async (c) => {
+fechamento.post("/:mes{[0-9]{4}-[0-9]{2}}", async (c) => {
   const competencia = c.req.param("mes");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(competencia)) return c.notFound();
   const form = await c.req.parseBody();
@@ -217,6 +249,13 @@ fechamento.post("/:mes", async (c) => {
     )}`,
     303,
   );
+});
+
+fechamento.post("/publicar", async (c) => {
+  const ate = String((await c.req.parseBody()).ate ?? "");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ate)) return c.redirect(`/sindico/fechamento?erro=${encodeURIComponent("Mês inválido.")}`, 303);
+  const n = await publicarAte(c.env.DB, ate, c.get("usuario")!.id);
+  return c.redirect(`/sindico/fechamento?ok=${encodeURIComponent(`${n} ${n === 1 ? "mês publicado" : "meses publicados"} aos moradores.`)}`, 303);
 });
 
 fechamento.post("/semestre/:periodo", async (c) => {
@@ -238,7 +277,7 @@ fechamento.get("/semestre/:periodo/pdf", async (c) => {
   });
 });
 
-fechamento.get("/:mes/pdf", async (c) => {
+fechamento.get("/:mes{[0-9]{4}-[0-9]{2}}/pdf", async (c) => {
   const obj = await pdfDoMes(c.env, c.req.param("mes"));
   if (!obj) return c.notFound();
   return new Response(obj.body, {

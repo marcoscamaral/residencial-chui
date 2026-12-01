@@ -1,0 +1,297 @@
+import { Hono } from "hono";
+import { raw } from "hono/html";
+import type { Ambiente } from "../types";
+import { Layout } from "../web/layout";
+import { formatarBRL } from "../domain/dinheiro";
+import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
+import { faixasDeMeses } from "../domain/pendencias";
+import { lerUnidade } from "../domain/cadastro";
+import { nomeDoSemestre, ultimoDiaDoMes } from "../domain/fechamento";
+import { pixCopiaECola } from "../domain/pix-cobranca";
+import { garantirContribuicoes } from "../dados/contribuicoes";
+import { pendencias } from "../dados/pendencias";
+import { pdfDoMes, pdfDoSemestre } from "../dados/fechamento";
+import {
+  comprovantePublico,
+  despesasPorCategoria,
+  despesasPublicadas,
+  mesesPublicados,
+  publicado,
+  resumoPublicado,
+  semestresPublicados,
+} from "../dados/morador";
+
+/**
+ * Área do morador (somente leitura). Morador vê a própria casa e a prestação de contas publicada;
+ * o síndico pode pré-visualizar como uma casa (?casa=N).
+ */
+export const morador = new Hono<Ambiente & { Variables: { casa: number; sufixo: string } }>();
+
+morador.use("*", async (c, next) => {
+  const u = c.get("usuario")!;
+  if (u.perfil === "MORADOR") {
+    if (!u.unidade_id) return c.text("Seu acesso ainda não está ligado a uma casa. Fale com o síndico.", 403);
+    c.set("casa", u.unidade_id);
+    c.set("sufixo", "");
+  } else {
+    const casa = lerUnidade(c.req.query("casa") ?? "1") ?? 1;
+    c.set("casa", casa);
+    c.set("sufixo", `?casa=${casa}`);
+  }
+  return next();
+});
+
+const COPIAR = `
+  document.querySelectorAll('[data-copiar]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = b.getAttribute('data-copiar');
+      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () {
+        b.textContent = b.getAttribute('data-ok');
+      }, function () { window.prompt('Copie:', t); });
+    });
+  });`;
+
+function AvisoPrevia(props: { casa: number; perfil: string }) {
+  if (props.perfil === "MORADOR") return null;
+  return (
+    <div class="aviso info">
+      Pré-visualização do síndico como Casa {props.casa}. Trocar:{" "}
+      {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+        <>
+          <a class="acao" href={`?casa=${n}`}>{n}</a>{" "}
+        </>
+      ))}
+      · <a class="acao" href="/sindico">voltar ao painel</a>
+    </div>
+  );
+}
+
+morador.get("/", async (c) => {
+  const casa = c.get("casa");
+  const atual = competenciaAtual();
+  await garantirContribuicoes(c.env.DB, atual);
+  const [[minha], publicados] = await Promise.all([pendencias(c.env.DB, atual, casa), mesesPublicados(c.env.DB)]);
+  const ultimo = publicados[0];
+  const [resumo, gastos] = ultimo ? await Promise.all([resumoPublicado(c.env.DB, ultimo), despesasPorCategoria(c.env.DB, ultimo)]) : [undefined, []];
+  const mesAtualAberto = minha!.meses.find((m) => m.competencia === atual);
+  const maior = Math.max(1, ...gastos.map((g) => g.valor));
+  const chave = c.env.CHAVE_PIX;
+  const valorPix = Math.max(0, minha!.aAcertar);
+  const copiaECola =
+    chave && c.env.PIX_CIDADE
+      ? pixCopiaECola({ chave, nome: "Residencial Chui", cidade: c.env.PIX_CIDADE, valor: valorPix || undefined, txid: `CASA${casa}` })
+      : undefined;
+  const nomeAtual = nomeDaCompetencia(atual).split(" ")[0]!.toLowerCase();
+
+  return c.html(
+    <Layout titulo="Início" abaMorador="inicio" sufixo={c.get("sufixo")}>
+      <AvisoPrevia casa={casa} perfil={c.get("usuario")!.perfil} />
+      <header class="topo">
+        <div>
+          <span class="sub">Residencial Chuí</span>
+          <h1>Olá, Casa {casa}</h1>
+        </div>
+      </header>
+
+      <section class="cartao">
+        <div class="cab">
+          <h2>Sua contribuição de {nomeAtual}</h2>
+          <span
+            class="pequeno"
+            style={`font-weight:600;padding:5px 10px;border-radius:99px;${mesAtualAberto ? "color:#8A3F08;background:#FDF0E4" : "color:#1F4D3D;background:#E6F2EC"}`}
+          >
+            {mesAtualAberto ? "Em aberto" : "Paga"}
+          </span>
+        </div>
+        <div class="linha">
+          <span style="font-size:28px;font-weight:700">{formatarBRL(minha!.aAcertar > 0 ? minha!.aAcertar : 0)}</span>
+          <span class="sub">{minha!.aAcertar > 0 ? "a acertar" : "nada a pagar"}</span>
+        </div>
+        {minha!.meses.length > 0 && (
+          <span class="sub">
+            {minha!.meses.length} {minha!.meses.length === 1 ? "mês" : "meses"} em aberto: {faixasDeMeses(minha!.meses.map((m) => m.competencia))}
+            {minha!.aReembolsar > 0 ? ` · já descontado o reembolso de ${formatarBRL(minha!.aReembolsar)}` : ""}
+            {minha!.credito > 0 ? ` · já descontado o crédito de ${formatarBRL(minha!.credito)}` : ""}
+          </span>
+        )}
+        {minha!.aAcertar < 0 && <span class="sub receita">O condomínio deve {formatarBRL(-minha!.aAcertar)} à sua casa.</span>}
+        {chave && (
+          <>
+            {copiaECola && minha!.aAcertar > 0 && (
+              <button class="botao largo" type="button" data-copiar={copiaECola} data-ok="Código Pix copiado">
+                Copiar Pix copia e cola ({formatarBRL(valorPix)})
+              </button>
+            )}
+            <button class={`botao ${copiaECola && minha!.aAcertar > 0 ? "secundario" : ""} largo`} type="button" data-copiar={chave} data-ok="Chave Pix copiada">
+              Copiar chave Pix ({chave})
+            </button>
+            <span class="pequeno" style="text-align:center">Pague pelo app do seu banco. A baixa é feita pelo síndico. Sem multa nem juros.</span>
+          </>
+        )}
+      </section>
+
+      {resumo ? (
+        <>
+          <section class="destaque linha" style="flex-direction:row">
+            <div style="display:flex;flex-direction:column;gap:2px">
+              <span class="rot">Saldo do condomínio</span>
+              <span class="valor" style="font-size:22px">{formatarBRL(resumo.saldoCorrente + resumo.saldoFundo)}</span>
+              <span class="pequeno">
+                conta {formatarBRL(resumo.saldoCorrente)} · fundo de reserva {formatarBRL(resumo.saldoFundo)}
+              </span>
+            </div>
+            <span class="pequeno" style="text-align:right">em {formatarData(ultimoDiaDoMes(resumo.competencia))}</span>
+          </section>
+
+          <section class="cartao">
+            <h2>Para onde foi o dinheiro em {nomeDaCompetencia(resumo.competencia).toLowerCase()}</h2>
+            {gastos.length === 0 && <span class="sub">Nenhuma despesa no mês.</span>}
+            {gastos.map((g) => (
+              <div style="display:flex;flex-direction:column;gap:4px">
+                <div class="linha" style="font-size:13px">
+                  <span>{g.categoria}</span>
+                  <span style="font-weight:600">{formatarBRL(g.valor)}</span>
+                </div>
+                <div style="height:6px;background:#EEF0EC;border-radius:99px">
+                  <div style={`height:6px;border-radius:99px;background:#1F6F54;width:${Math.round((g.valor / maior) * 100)}%`} />
+                </div>
+              </div>
+            ))}
+            <span class="pequeno">
+              Total de despesas: {formatarBRL(resumo.despesas)} · contribuições recebidas: {resumo.pagas} de {resumo.total} · em aberto no
+              mês: {formatarBRL(resumo.emAberto)}
+            </span>
+            <a class="acao" href={`/morador/prestacao${c.get("sufixo")}`}>Ver prestação de contas ›</a>
+          </section>
+        </>
+      ) : (
+        <div class="aviso info">A prestação de contas aparece aqui quando o síndico publicar os meses fechados.</div>
+      )}
+      <script>{raw(COPIAR)}</script>
+    </Layout>,
+  );
+});
+
+morador.get("/prestacao", async (c) => {
+  const [meses, semestres] = await Promise.all([mesesPublicados(c.env.DB), semestresPublicados(c.env.DB)]);
+  const resumos = await Promise.all(meses.map((m) => resumoPublicado(c.env.DB, m)));
+  const s = c.get("sufixo");
+  return c.html(
+    <Layout titulo="Prestação de contas" abaMorador="prestacao" sufixo={s}>
+      <AvisoPrevia casa={c.get("casa")} perfil={c.get("usuario")!.perfil} />
+      <header class="topo">
+        <div>
+          <span class="sub">Meses fechados pelo síndico</span>
+          <h1>Prestação de contas</h1>
+        </div>
+      </header>
+      {semestres.length > 0 && (
+        <section class="cartao">
+          <h2>Semestres</h2>
+          {semestres.map((x) => (
+            <div class="linha">
+              <span class="titulo">{nomeDoSemestre(x.periodo)}</span>
+              <a class="acao" href={`/morador/semestre/${x.periodo}/pdf${s}`} target="_blank" rel="noopener">PDF</a>
+            </div>
+          ))}
+        </section>
+      )}
+      {resumos.length === 0 && <div class="aviso info">Nenhum mês publicado ainda.</div>}
+      {resumos.map((r, i) => (
+        <details class="item" style="padding:0" open={i === 0}>
+          <summary class="linha" style="padding:12px 16px;min-height:64px">
+            <div>
+              <span class="titulo" style="font-size:15px;font-weight:600">{nomeDaCompetencia(r.competencia)}</span>
+              <span class="pequeno">Fechado em {formatarData(r.fechadaEm)}</span>
+            </div>
+            <span class="valor" style="color:var(--verde-escuro)">
+              {r.resultado >= 0 ? "+ " : "− "}
+              {formatarBRL(Math.abs(r.resultado))}
+            </span>
+          </summary>
+          <div style="border-top:1px solid var(--borda);padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px">
+            <div class="linha" style="font-size:13px"><span class="sub">Receitas</span><span class="valor receita">+ {formatarBRL(r.receitas)}</span></div>
+            <div class="linha" style="font-size:13px"><span class="sub">Despesas</span><span class="valor despesa">− {formatarBRL(r.despesas)}</span></div>
+            <div class="linha" style="font-size:13px"><span class="sub">Contribuições recebidas</span><span>{r.pagas} de {r.total}</span></div>
+            <div class="linha" style="font-size:13px"><span class="sub">Inadimplência no mês</span><span>{formatarBRL(r.emAberto)}</span></div>
+            <div class="linha" style="font-size:13px"><span class="sub">Saldo final (conta)</span><strong>{formatarBRL(r.saldoCorrente)}</strong></div>
+            <div class="grade2" style="margin-top:4px">
+              <a class="botao" href={`/morador/prestacao/${r.competencia}/pdf${s}`} target="_blank" rel="noopener" style="font-size:13px">Baixar PDF</a>
+              <a class="botao secundario" href={`/morador/prestacao/${r.competencia}/comprovantes${s}`} style="font-size:13px">Ver comprovantes</a>
+            </div>
+          </div>
+        </details>
+      ))}
+      <p class="pequeno" style="margin:4px 2px 0;line-height:1.45">
+        Um mês aparece aqui quando o síndico fecha e publica. Um mês fechado não muda mais.
+      </p>
+    </Layout>,
+  );
+});
+
+morador.get("/prestacao/:mes/comprovantes", async (c) => {
+  const mes = c.req.param("mes");
+  if (!(await publicado(c.env.DB, mes))) return c.notFound();
+  const lista = await despesasPublicadas(c.env.DB, mes);
+  const s = c.get("sufixo");
+  return c.html(
+    <Layout titulo="Comprovantes" abaMorador="prestacao" sufixo={s}>
+      <a class="voltar" href={`/morador/prestacao${s}`}>‹ Prestação de contas</a>
+      <header class="topo">
+        <div>
+          <span class="sub">{nomeDaCompetencia(mes)}</span>
+          <h1>Despesas</h1>
+        </div>
+      </header>
+      <div class="lista">
+        {lista.length === 0 && <span class="sub">Nenhuma despesa no mês.</span>}
+        {lista.map((d) => (
+          <div class="item linha">
+            <div>
+              <span class="titulo">{d.descricao}</span>
+              <span class="pequeno">
+                {formatarData(d.data, true)} · {d.categoria} ·{" "}
+                {d.comprovante ? (
+                  <a class="acao" href={`/morador/comprovantes/${d.id}${s}`} target="_blank" rel="noopener">comprovante</a>
+                ) : (
+                  "sem comprovante (não exigido)"
+                )}
+              </span>
+            </div>
+            <span class="valor despesa">− {formatarBRL(d.valor)}</span>
+          </div>
+        ))}
+      </div>
+    </Layout>,
+  );
+});
+
+morador.get("/prestacao/:mes/pdf", async (c) => {
+  const mes = c.req.param("mes");
+  if (!(await publicado(c.env.DB, mes))) return c.notFound();
+  const obj = await pdfDoMes(c.env, mes);
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="prestacao-de-contas-${mes}.pdf"`, "Cache-Control": "private, max-age=3600" },
+  });
+});
+
+morador.get("/semestre/:periodo/pdf", async (c) => {
+  const periodo = c.req.param("periodo");
+  if (!(await semestresPublicados(c.env.DB)).some((x) => x.periodo === periodo)) return c.notFound();
+  const obj = await pdfDoSemestre(c.env, periodo);
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="prestacao-de-contas-semestre-${periodo}.pdf"`, "Cache-Control": "private, max-age=3600" },
+  });
+});
+
+morador.get("/comprovantes/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const comp = Number.isInteger(id) ? await comprovantePublico(c.env.DB, id) : null;
+  const obj = comp ? await c.env.ARQUIVOS.get(comp.arquivo_path) : null;
+  if (!comp || !obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: { "Content-Type": comp.content_type, "Content-Disposition": "inline", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+  });
+});

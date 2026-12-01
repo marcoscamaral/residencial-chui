@@ -67,7 +67,9 @@ const CSS = `
 `;
 
 /** Layout base, mobile-first, com as cores aprovadas no protótipo. */
-export function Layout(props: { titulo: string; aba?: AbaSindico; children: Child }) {
+export type AbaMorador = "inicio" | "prestacao";
+
+export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: AbaMorador; sufixo?: string; children: Child }) {
   return (
     <html lang="pt-BR">
       <head>
@@ -79,6 +81,20 @@ export function Layout(props: { titulo: string; aba?: AbaSindico; children: Chil
       </head>
       <body>
         <main>{props.children}</main>
+        {props.abaMorador && (
+          <nav class="menu" aria-label="Menu do morador">
+            {(
+              [
+                ["inicio", "Início", "/morador"],
+                ["prestacao", "Prestação de contas", "/morador/prestacao"],
+              ] as const
+            ).map(([id, nome, href]) => (
+              <a href={`${href}${props.sufixo ?? ""}`} class={id === props.abaMorador ? "ativa" : ""} aria-current={id === props.abaMorador ? "page" : undefined}>
+                {nome}
+              </a>
+            ))}
+          </nav>
+        )}
         {props.aba && (
           <nav class="menu" aria-label="Menu do síndico">
             {ABAS.map((a) => (

@@ -3,6 +3,7 @@ import { autenticar } from "./auth";
 import type { Ambiente } from "./types";
 import { Layout } from "./web/layout";
 import { sindico } from "./rotas/sindico";
+import { morador } from "./rotas/morador";
 import { garantirContribuicoes } from "./dados/contribuicoes";
 import { competenciaAtual } from "./domain/calendario";
 
@@ -34,18 +35,10 @@ app.use("*", async (c, next) => {
 });
 
 app.route("/sindico", sindico);
+app.route("/morador", morador);
 
-app.get("/", (c) => {
-  const u = c.get("usuario")!;
-  if (u.perfil === "SINDICO") return c.redirect("/sindico");
-  return c.html(
-    <Layout titulo="Início">
-      <p class="sub">Residencial Chuí</p>
-      <h1>Olá, {u.nome}</h1>
-      <p>Sua área de morador está em construção.</p>
-    </Layout>,
-  );
-});
+app.get("/", (c) => c.redirect(c.get("usuario")!.perfil === "SINDICO" ? "/sindico" : "/morador"));
+
 
 /** Agendamento diário (Cron Trigger): cria as contribuições do mês novo no dia 1 (RN01). */
 async function agendado(_evento: ScheduledController, env: Ambiente["Bindings"]) {
