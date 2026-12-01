@@ -4,7 +4,7 @@ import { competencias, valorVigente } from "../domain/contribuicoes";
 import { mesVizinho } from "../domain/lancamentos";
 import { CATEGORIA_CONTRIBUICAO, CONTA } from "../domain/classificacao";
 import { auditar } from "./auditoria";
-import { listarVigencias } from "./contribuicoes";
+import { garantirContribuicoes, listarVigencias } from "./contribuicoes";
 
 /** Meses à frente que podem ser pagos adiantado. */
 export const MESES_ADIANTADOS = 12;
@@ -44,6 +44,9 @@ export interface MesDaCasa extends MesDevido {
  * com o valor vigente, para pagamento adiantado.
  */
 export async function mesesDaCasa(db: D1Database, unidadeId: number): Promise<MesDaCasa[]> {
+  // Garante os meses até o corrente antes de olhar o que está em aberto: sem isso, um crédito
+  // poderia ser usado em meses futuros por falta dos meses atuais (ex.: baixa logo após a carga).
+  await garantirContribuicoes(db, competenciaAtual());
   const [r, vigencias] = await Promise.all([
     db
       .prepare(
