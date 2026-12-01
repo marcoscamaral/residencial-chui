@@ -2,6 +2,7 @@ import type { Competencia } from "../domain/calendario";
 import { conciliar, planejarEstorno, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
 import { auditar } from "./auditoria";
 import { CONTA } from "./categorias";
+import { recalcularCasa, statementsDesfazer } from "./baixa";
 
 export interface LancamentoTela extends LancamentoBase {
   categoria: string;
@@ -70,13 +71,28 @@ export async function estornar(
   if (plano.reabrirLinha !== null) {
     stmts.push(db.prepare("UPDATE linha_extrato SET status = 'A_CLASSIFICAR' WHERE id = ?1").bind(plano.reabrirLinha));
   }
+
+  // Crédito estornado deixa de quitar meses: desfaz as baixas que o usaram (RN03).
+  const baixas = await db
+    .prepare("SELECT DISTINCT baixa_id AS baixa, unidade_id AS unidade FROM quitacao WHERE lancamento_id IN (SELECT value FROM json_each(?1))")
+    .bind(JSON.stringify(plano.estornos.map((e) => e.estornoDe)))
+    .all<{ baixa: number; unidade: number }>();
+  if (baixas.results.length) {
+    stmts.push(...statementsDesfazer(db, baixas.results.map((b) => b.baixa)));
+    for (const u of new Set(baixas.results.map((b) => b.unidade))) stmts.push(recalcularCasa(db, u));
+  }
   stmts.push(
     auditar(db, {
       usuarioId,
       acao: "ESTORNAR",
       entidade: "lancamento",
       antes: { lancamento: id },
-      depois: { motivo: motivo.trim().slice(0, 200), estornos: plano.estornos, linhaReaberta: plano.reabrirLinha },
+      depois: {
+        motivo: motivo.trim().slice(0, 200),
+        estornos: plano.estornos,
+        linhaReaberta: plano.reabrirLinha,
+        baixasDesfeitas: baixas.results.map((b) => b.baixa),
+      },
     }),
   );
   await db.batch(stmts);
