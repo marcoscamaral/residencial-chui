@@ -8,6 +8,8 @@ import { formatarBRL } from "../domain/dinheiro";
 import { casas } from "./casas";
 import { extrato } from "./extrato";
 import { lancamentos } from "./lancamentos";
+import { contribuicoes } from "./contribuicoes";
+import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
 import { obterComprovante } from "../dados/classificacao";
@@ -34,6 +36,7 @@ sindico.use("*", csrf());
 
 sindico.get("/", async (c) => {
   const competencia = competenciaAtual();
+  await garantirContribuicoes(c.env.DB, competencia);
   const [r, pendentes, concs] = await Promise.all([
     resumoPainel(c.env.DB, competencia),
     contarPendentes(c.env.DB),
@@ -147,6 +150,7 @@ sindico.get("/", async (c) => {
       <section class="cartao">
         <h2>Cadastros</h2>
         <a class="botao secundario" href="/sindico/casas">Casas, moradores e pagadores</a>
+        <a class="botao secundario" href="/sindico/contribuicoes/valor">Valor da contribuição</a>
       </section>
     </Layout>,
   );
@@ -155,6 +159,7 @@ sindico.get("/", async (c) => {
 sindico.route("/casas", casas);
 sindico.route("/extrato", extrato);
 sindico.route("/lancamentos", lancamentos);
+sindico.route("/contribuicoes", contribuicoes);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {

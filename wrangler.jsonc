@@ -9,6 +9,8 @@
   "main": "src/index.tsx",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  // Diário às 04:00 UTC (01:00 em Brasília): cria as contribuições do mês novo (RN01).
+  "triggers": { "crons": ["0 4 * * *"] },
 
   // Desenvolvimento local (wrangler dev)
   "vars": {
@@ -25,6 +27,7 @@
   "env": {
     "staging": {
       "name": "residencialchui-staging",
+      "triggers": { "crons": ["0 4 * * *"] },
       "vars": {
         "AMBIENTE": "staging",
         "ACCESS_TEAM_DOMAIN": "pulsotech.cloudflareaccess.com",
@@ -38,6 +41,7 @@
     },
     "production": {
       "name": "residencialchui",
+      "triggers": { "crons": ["0 4 * * *"] },
       "vars": {
         "AMBIENTE": "production",
         "ACCESS_TEAM_DOMAIN": "",
