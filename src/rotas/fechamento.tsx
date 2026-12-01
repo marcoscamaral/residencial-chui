@@ -3,8 +3,17 @@ import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
 import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
-import { lerValor, ultimoDiaDoMes } from "../domain/fechamento";
-import { fecharMes, mesesDoSistema, pdfDoMes, previaFechamento, proximoAFechar } from "../dados/fechamento";
+import { lerValor, nomeDoSemestre, ultimoDiaDoMes } from "../domain/fechamento";
+import {
+  fecharMes,
+  gerarSemestral,
+  mesesDoSistema,
+  pdfDoMes,
+  pdfDoSemestre,
+  previaFechamento,
+  proximoAFechar,
+  semestresDoSistema,
+} from "../dados/fechamento";
 
 /** Fechamento mensal (montado em /sindico/fechamento). */
 export const fechamento = new Hono<Ambiente>();
@@ -30,6 +39,32 @@ fechamento.get("/", async (c) => {
   const pedido = c.req.query("mes");
   const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : proximo;
   const fechados = meses.filter((m) => m.status === "FECHADA").reverse();
+  const semestres = (await semestresDoSistema(c.env.DB, meses)).reverse();
+  const SecaoSemestres = () =>
+    semestres.length ? (
+      <section class="cartao">
+        <h2>Semestres</h2>
+        {semestres.map((s) => (
+          <div class="linha">
+            <div>
+              <span class="titulo">{nomeDoSemestre(s.semestre)}</span>
+              <span class="pequeno">
+                {s.geradoEm ? `Gerado em ${formatarData(s.geradoEm)}` : `${s.fechados} de ${s.existentes} meses fechados`}
+              </span>
+            </div>
+            {s.geradoEm ? (
+              <a class="acao" href={`/sindico/fechamento/semestre/${s.semestre}/pdf`} target="_blank" rel="noopener">PDF</a>
+            ) : s.pronto ? (
+              <form method="post" action={`/sindico/fechamento/semestre/${s.semestre}`}>
+                <button class="botao secundario" type="submit">Gerar PDF</button>
+              </form>
+            ) : (
+              <span class="pequeno">aguardando</span>
+            )}
+          </div>
+        ))}
+      </section>
+    ) : null;
 
   if (!competencia) {
     return c.html(
@@ -37,6 +72,7 @@ fechamento.get("/", async (c) => {
         <h1>Fechamento</h1>
         <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
         <div class="aviso info">{meses.length ? "Todos os meses estão fechados." : "Ainda não há movimento para fechar."}</div>
+        <SecaoSemestres />
       </Layout>,
     );
   }
@@ -144,6 +180,8 @@ fechamento.get("/", async (c) => {
         </>
       )}
 
+      <SecaoSemestres />
+
       {fechados.length > 0 && (
         <section class="cartao">
           <h2>Meses fechados</h2>
@@ -174,9 +212,30 @@ fechamento.post("/:mes", async (c) => {
   if (!r.ok) return volta("erro", r.erro);
   const nome = nomeDaCompetencia(competencia);
   return c.redirect(
-    `/sindico/fechamento?ok=${encodeURIComponent(`${nome} fechado${r.rendimento ? `; rendimento do fundo de ${formatarBRL(r.rendimento)} lançado` : ""}.`)}`,
+    `/sindico/fechamento?ok=${encodeURIComponent(
+      `${nome} fechado${r.rendimento ? `; rendimento do fundo de ${formatarBRL(r.rendimento)} lançado` : ""}${r.semestral ? "; relatório do semestre gerado" : ""}.`,
+    )}`,
     303,
   );
+});
+
+fechamento.post("/semestre/:periodo", async (c) => {
+  const periodo = c.req.param("periodo");
+  if (!/^\d{4}-[12]$/.test(periodo)) return c.notFound();
+  const r = await gerarSemestral(c.env, periodo, c.get("usuario")!.id);
+  return c.redirect(`/sindico/fechamento?${r.ok ? "ok" : "erro"}=${encodeURIComponent(r.ok ? `${nomeDoSemestre(periodo)}: PDF gerado.` : r.erro)}`, 303);
+});
+
+fechamento.get("/semestre/:periodo/pdf", async (c) => {
+  const obj = await pdfDoSemestre(c.env, c.req.param("periodo"));
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="prestacao-de-contas-semestre-${c.req.param("periodo")}.pdf"`,
+      "Cache-Control": "private, max-age=3600",
+    },
+  });
 });
 
 fechamento.get("/:mes/pdf", async (c) => {

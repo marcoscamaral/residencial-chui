@@ -128,3 +128,51 @@ export async function temProvisorio(db: D1Database, c: Competencia): Promise<boo
     .first();
   return !!r;
 }
+
+export interface RelatorioSemestral {
+  semestre: string;
+  meses: RelatorioMensal[];
+  contas: { id: number; nome: string; inicial: number; final: number }[];
+  receitas: number;
+  despesas: number;
+  despesasPorCategoria: { categoria: string; valor: number }[];
+  maioresGastos: { data: string; descricao: string; categoria: string; valor: number }[];
+  contribuicoes: { pagas: number; total: number; emAberto: number };
+  reembolsos: number;
+  chamadasExtras: number;
+}
+
+/** Soma os meses do semestre (já fechados) para o relatório semestral. */
+export async function relatorioSemestral(db: D1Database, semestre: string, competencias: string[]): Promise<RelatorioSemestral> {
+  const meses: RelatorioMensal[] = [];
+  for (const c of competencias) meses.push(await relatorioMensal(db, c));
+  const primeiro = meses[0]!;
+  const ultimo = meses[meses.length - 1]!;
+  const porCategoria = new Map<string, number>();
+  for (const m of meses) for (const d of m.despesasPorCategoria) porCategoria.set(d.categoria, (porCategoria.get(d.categoria) ?? 0) + d.valor);
+  const contrib = await db
+    .prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(status = 'QUITADA'), 0) AS pagas,
+              COALESCE(SUM(valor_centavos - COALESCE((SELECT SUM(q.valor_centavos) FROM quitacao q
+                 WHERE q.unidade_id = x.unidade_id AND q.competencia = x.competencia), 0)), 0) AS emAberto
+       FROM contribuicao x WHERE competencia IN (SELECT value FROM json_each(?1))`,
+    )
+    .bind(JSON.stringify(competencias))
+    .first<{ total: number; pagas: number; emAberto: number }>();
+  return {
+    semestre,
+    meses,
+    contas: primeiro.contas.map((k) => ({ ...k, final: ultimo.contas.find((x) => x.id === k.id)!.final })),
+    receitas: meses.reduce((s, m) => s + m.receitas, 0),
+    despesas: meses.reduce((s, m) => s + m.despesas, 0),
+    despesasPorCategoria: [...porCategoria].map(([categoria, valor]) => ({ categoria, valor })).sort((a, b) => b.valor - a.valor),
+    maioresGastos: meses
+      .flatMap((m) => m.listaDespesas)
+      .sort((a, b) => b.valor - a.valor)
+      .slice(0, 5)
+      .map(({ data, descricao, categoria, valor }) => ({ data, descricao, categoria, valor })),
+    contribuicoes: contrib ?? { total: 0, pagas: 0, emAberto: 0 },
+    reembolsos: meses.reduce((s, m) => s + m.reembolsos.novos.reduce((t, x) => t + x.valor, 0), 0),
+    chamadasExtras: meses.reduce((s, m) => s + (m.receitasPorCategoria.find((x) => x.categoria === "Chamada extra (rateio)")?.valor ?? 0), 0),
+  };
+}

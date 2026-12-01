@@ -7,6 +7,9 @@ import { despesasSemComprovante } from "./comprovantes";
 import { conciliacoes } from "./lancamentos";
 import { relatorioMensal, temProvisorio } from "./relatorio";
 import { pdfMensal } from "../pdf/mensal";
+import { pdfSemestral } from "../pdf/semestral";
+import { relatorioSemestral } from "./relatorio";
+import { mesesDoSemestre, semestreDe, semestrePronto, type Semestre } from "../domain/fechamento";
 import { garantirContribuicoes } from "./contribuicoes";
 import { creditosSemBaixa } from "./baixa";
 
@@ -109,7 +112,7 @@ export async function fecharMes(
   c: Competencia,
   saldoAplicacaoInformado: number,
   usuarioId: number,
-): Promise<{ ok: true; rendimento: number } | { ok: false; erro: string }> {
+): Promise<{ ok: true; rendimento: number; semestral: boolean } | { ok: false; erro: string }> {
   const db = env.DB;
   const meses = await mesesDoSistema(db);
   const mes = meses.find((m) => m.competencia === c);
@@ -165,7 +168,68 @@ export async function fecharMes(
     if (ja) return { ok: false, erro: "Este mês já foi fechado." };
     throw e;
   }
-  return { ok: true, rendimento };
+  // RN10: fechou junho ou dezembro (e o semestre está completo) → gera o relatório semestral.
+  const semestre = semestreDe(c);
+  let semestral = false;
+  if (c.endsWith("-06") || c.endsWith("-12")) {
+    const g = await gerarSemestral(env, semestre, usuarioId);
+    semestral = g.ok;
+  }
+  return { ok: true, rendimento, semestral };
+}
+
+export interface SemestreSituacao {
+  semestre: Semestre;
+  fechados: number;
+  existentes: number;
+  pronto: boolean;
+  geradoEm: string | null;
+}
+
+export async function semestresDoSistema(db: D1Database, meses: MesFechamento[]): Promise<SemestreSituacao[]> {
+  const gerados = await db
+    .prepare("SELECT periodo, datetime(gerado_em, '-3 hours') AS gerado_em FROM fechamento_semestral")
+    .all<{ periodo: string; gerado_em: string }>();
+  const mapa = new Map(gerados.results.map((g) => [g.periodo, g.gerado_em]));
+  const semestres = [...new Set(meses.map((m) => semestreDe(m.competencia)))];
+  return semestres.map((s) => {
+    const doSemestre = meses.filter((m) => mesesDoSemestre(s).includes(m.competencia));
+    return {
+      semestre: s,
+      fechados: doSemestre.filter((m) => m.status === "FECHADA").length,
+      existentes: doSemestre.length,
+      pronto: semestrePronto(s, meses),
+      geradoEm: mapa.get(s) ?? null,
+    };
+  });
+}
+
+/** RN10: gera (uma única vez) o PDF do semestre com todos os meses fechados. */
+export async function gerarSemestral(
+  env: { DB: D1Database; ARQUIVOS: R2Bucket },
+  semestre: Semestre,
+  usuarioId: number,
+): Promise<{ ok: true } | { ok: false; erro: string }> {
+  const db = env.DB;
+  const meses = await mesesDoSistema(db);
+  if (!semestrePronto(semestre, meses)) return { ok: false, erro: "Feche antes todos os meses do semestre." };
+  const ja = await db.prepare("SELECT 1 FROM fechamento_semestral WHERE periodo = ?1").bind(semestre).first();
+  if (ja) return { ok: false, erro: "O relatório deste semestre já foi gerado." };
+  const competencias = meses.map((m) => m.competencia).filter((c) => mesesDoSemestre(semestre).includes(c));
+  const rel = await relatorioSemestral(db, semestre, competencias);
+  const pdf = await pdfSemestral(rel, hojeEmBrasilia());
+  const caminho = `prestacao/semestral/${semestre}.pdf`;
+  await env.ARQUIVOS.put(caminho, pdf, { httpMetadata: { contentType: "application/pdf" } });
+  await db.batch([
+    db.prepare("INSERT INTO fechamento_semestral (periodo, gerado_por, pdf_path) VALUES (?1, ?2, ?3)").bind(semestre, usuarioId, caminho),
+    auditar(db, { usuarioId, acao: "FECHAR_SEMESTRE", entidade: "fechamento_semestral", depois: { semestre, meses: competencias, pdf: caminho } }),
+  ]);
+  return { ok: true };
+}
+
+export async function pdfDoSemestre(env: { DB: D1Database; ARQUIVOS: R2Bucket }, semestre: string) {
+  const r = await env.DB.prepare("SELECT pdf_path FROM fechamento_semestral WHERE periodo = ?1").bind(semestre).first<{ pdf_path: string }>();
+  return r ? env.ARQUIVOS.get(r.pdf_path) : null;
 }
 
 /** Próximo mês a fechar: o primeiro aberto (fechamento é em sequência). */

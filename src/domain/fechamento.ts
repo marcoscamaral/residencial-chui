@@ -87,3 +87,34 @@ export function lerValor(texto: string): Centavos | undefined {
   const v = Number(i) * 100 + Number(f.padEnd(2, "0"));
   return normal.startsWith("-") ? -v : v;
 }
+
+// ===== Fechamento semestral (RN10) =====
+
+/** "2026-1" (jan–jun) ou "2026-2" (jul–dez). */
+export type Semestre = string;
+
+export function semestreDe(c: Competencia): Semestre {
+  return `${c.slice(0, 4)}-${Number(c.slice(5, 7)) <= 6 ? 1 : 2}`;
+}
+
+export function mesesDoSemestre(s: Semestre): Competencia[] {
+  const [ano, n] = s.split("-");
+  const ini = n === "1" ? 1 : 7;
+  return Array.from({ length: 6 }, (_, i) => `${ano}-${String(ini + i).padStart(2, "0")}`);
+}
+
+export function nomeDoSemestre(s: Semestre): string {
+  const [ano, n] = s.split("-");
+  return `${n === "1" ? "1º semestre (jan–jun)" : "2º semestre (jul–dez)"} de ${ano}`;
+}
+
+/**
+ * Semestre pronto para o relatório: todos os meses do semestre que existem no sistema estão fechados,
+ * incluindo o último (junho ou dezembro).
+ */
+export function semestrePronto(s: Semestre, meses: { competencia: Competencia; status: "ABERTA" | "FECHADA" }[]): boolean {
+  const doSemestre = mesesDoSemestre(s);
+  const existentes = meses.filter((m) => doSemestre.includes(m.competencia));
+  const ultimo = existentes.find((m) => m.competencia === doSemestre[5]);
+  return !!ultimo && existentes.every((m) => m.status === "FECHADA");
+}
