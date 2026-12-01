@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTA, planejarClassificacao, validarComprovante, type CategoriaRef } from "../src/domain/classificacao";
+import { atualizaProvisorio, CATEGORIA_A_CLASSIFICAR, CONTA, planejarClassificacao, validarComprovante, type CategoriaRef } from "../src/domain/classificacao";
 
 const categorias: CategoriaRef[] = [
   { nome: "Contribuição mensal", tipo: "RECEITA" },
@@ -106,5 +106,51 @@ describe("classificação de linha do extrato", () => {
     expect(validarComprovante({ type: "image/jpeg", size: 1000 })).toBeUndefined();
     expect(validarComprovante({ type: "text/html", size: 1000 })).toMatch(/PDF ou imagem/);
     expect(validarComprovante({ type: "application/pdf", size: 11 * 1024 * 1024 })).toMatch(/10 MB/);
+  });
+});
+
+describe("primeira classificação sem estorno (#50)", () => {
+  const linha = { data: "2026-06-10", valor: -17500 };
+  const provisorio = [{ conta: CONTA.CORRENTE, categoria: CATEGORIA_A_CLASSIFICAR }];
+  const despesa = { tipo: "DESPESA" as const, categoria: "Limpeza", descricao: "Limpeza" };
+  const plano = (c: Parameters<typeof planejarClassificacao>[1], l = linha) => {
+    const p = planejarClassificacao(l, c, categorias);
+    if (!p.ok) throw new Error(p.erro);
+    return p.valor;
+  };
+
+  it("provisório vira o definitivo na primeira classificação", () => {
+    expect(atualizaProvisorio(provisorio, despesa, plano(despesa), linha, false)).toBe(true);
+  });
+
+  it("movimentação: atualiza o provisório (corrente) e a contrapartida entra como lançamento novo", () => {
+    const mov = { tipo: "MOVIMENTACAO" as const, categoria: "Aplicação / resgate do fundo de reserva", descricao: "Aplicação" };
+    const p = plano(mov);
+    expect(p).toHaveLength(2);
+    expect(p[0]!.conta).toBe(CONTA.CORRENTE);
+    expect(atualizaProvisorio(provisorio, mov, p, linha, false)).toBe(true);
+  });
+
+  it("mês fechado: correção por estorno, na data de correção", () => {
+    expect(atualizaProvisorio(provisorio, despesa, plano(despesa), linha, true)).toBe(false);
+  });
+
+  it("já classificado: reclassificar é estorno + novo", () => {
+    expect(atualizaProvisorio([{ conta: CONTA.CORRENTE, categoria: "Limpeza" }], despesa, plano(despesa), linha, false)).toBe(false);
+  });
+
+  it("mais de um lançamento ativo na linha: estorno + novo", () => {
+    expect(atualizaProvisorio([...provisorio, { conta: CONTA.APLICACAO, categoria: "Aplicação / resgate do fundo de reserva" }], despesa, plano(despesa), linha, false)).toBe(false);
+  });
+
+  it("voltar para A classificar não usa o atalho", () => {
+    const c = { tipo: "A_CLASSIFICAR" as const };
+    expect(atualizaProvisorio(provisorio, c, plano(c), linha, false)).toBe(false);
+  });
+
+  it("plano com valor ou data diferente da linha: estorno + novo", () => {
+    expect(atualizaProvisorio(provisorio, despesa, plano(despesa, { ...linha, valor: -17000 }), linha, false)).toBe(false);
+    expect(atualizaProvisorio(provisorio, despesa, plano(despesa, { ...linha, data: "2026-06-11" }), linha, false)).toBe(false);
+    expect(atualizaProvisorio(provisorio, despesa, [], linha, false)).toBe(false);
   });
 });

@@ -1,6 +1,5 @@
 import {
-  CATEGORIA_A_CLASSIFICAR,
-  CONTA,
+  atualizaProvisorio,
   planejarClassificacao,
   TIPOS_COMPROVANTE,
   type CategoriaRef,
@@ -217,14 +216,7 @@ export async function statementsDefinir(
 
   // Primeira classificação: o lançamento provisório ("A classificar") vira o definitivo, sem estorno.
   // Já classificado: estorno dos lançamentos anteriores (mesma data, ou data de correção se o mês fechou) + novos.
-  const provisorio =
-    dep.ativos.length === 1 &&
-    dep.ativos[0]!.categoria === CATEGORIA_A_CLASSIFICAR &&
-    dep.ativos[0]!.conta === CONTA.CORRENTE &&
-    c.tipo !== "A_CLASSIFICAR" &&
-    !opcoes.dataCorrecao &&
-    plano[0]?.conta === CONTA.CORRENTE &&
-    plano[0]?.valor === linha.valor;
+  const provisorio = atualizaProvisorio(dep.ativos, c, plano, linha, !!opcoes.dataCorrecao);
 
   let novos = plano;
   if (provisorio) {
