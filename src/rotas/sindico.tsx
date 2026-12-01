@@ -5,6 +5,7 @@ import { Layout, type AbaSindico } from "../web/layout";
 import { resumoPainel } from "../dados/painel";
 import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { formatarBRL } from "../domain/dinheiro";
+import { casas } from "./casas";
 
 /** Rotas do síndico: tudo em /sindico/*, bloqueado para morador. */
 export const sindico = new Hono<Ambiente>();
@@ -112,9 +113,16 @@ sindico.get("/", async (c) => {
           ))
         )}
       </section>
+
+      <section class="cartao">
+        <h2>Cadastros</h2>
+        <a class="botao secundario" href="/sindico/casas">Casas, moradores e pagadores</a>
+      </section>
     </Layout>,
   );
 });
+
+sindico.route("/casas", casas);
 
 /** Telas das próximas sprints. */
 const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
