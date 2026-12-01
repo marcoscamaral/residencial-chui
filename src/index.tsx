@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { autenticar } from "./auth";
 import type { Ambiente } from "./types";
 import { Layout } from "./web/layout";
+import { sindico } from "./rotas/sindico";
 
 const app = new Hono<Ambiente>();
 
@@ -30,13 +31,16 @@ app.use("*", async (c, next) => {
   return next();
 });
 
+app.route("/sindico", sindico);
+
 app.get("/", (c) => {
   const u = c.get("usuario")!;
+  if (u.perfil === "SINDICO") return c.redirect("/sindico");
   return c.html(
     <Layout titulo="Início">
       <p class="sub">Residencial Chuí</p>
       <h1>Olá, {u.nome}</h1>
-      <p>{u.perfil === "SINDICO" ? "Painel do síndico em construção." : "Sua área de morador em construção."}</p>
+      <p>Sua área de morador está em construção.</p>
     </Layout>,
   );
 });
