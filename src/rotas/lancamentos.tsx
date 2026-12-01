@@ -6,6 +6,8 @@ import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/cal
 import { mesVizinho, totaisDoMes, type Conciliacao } from "../domain/lancamentos";
 import { resumirMemo } from "../domain/pix";
 import { listarCategorias } from "../dados/categorias";
+import { anexarComprovante, despesasSemComprovante } from "../dados/comprovantes";
+import { validarComprovante } from "../domain/classificacao";
 import { hojeEmBrasilia } from "../domain/calendario";
 import { conciliacoes, estornar, listarDoMes, trocarCategoria, obterLancamento, ultimoMesComMovimento, type LancamentoTela } from "../dados/lancamentos";
 
@@ -74,7 +76,11 @@ lancamentos.get("/", async (c) => {
   const competencia =
     pedido && /^\d{4}-(0[1-9]|1[0-2])$/.test(pedido) ? pedido : (await ultimoMesComMovimento(c.env.DB)) ?? competenciaAtual();
   const filtro = FILTROS.some((f) => f.id === c.req.query("f")) ? c.req.query("f")! : "todos";
-  const [lista, [conc]] = await Promise.all([listarDoMes(c.env.DB, competencia), conciliacoes(c.env.DB, competencia)]);
+  const [lista, [conc], semComprovante] = await Promise.all([
+    listarDoMes(c.env.DB, competencia),
+    conciliacoes(c.env.DB, competencia),
+    despesasSemComprovante(c.env.DB, competencia),
+  ]);
   const totais = totaisDoMes(lista);
   const url = (mes: string, f = filtro) => `/sindico/lancamentos?mes=${mes}${f === "todos" ? "" : `&f=${f}`}`;
 
@@ -111,6 +117,14 @@ lancamentos.get("/", async (c) => {
       </section>
 
       <CartaoConciliacao c={conc} competencia={competencia} />
+      {semComprovante.length > 0 && (
+        <a class="aviso info linha" href={`/sindico/lancamentos/sem-comprovante?mes=${competencia}`} style="text-decoration:none">
+          <span>
+            {semComprovante.length} {semComprovante.length === 1 ? "despesa" : "despesas"} sem comprovante
+          </span>
+          <strong>Anexar ›</strong>
+        </a>
+      )}
 
       <div class="lista">
         {lista.filter((l) => passaFiltro(l, filtro)).length === 0 && <span class="sub">Nenhum lançamento.</span>}
@@ -141,6 +155,41 @@ lancamentos.get("/", async (c) => {
         Lançamentos não são apagados. Para corrigir, abra o lançamento e use <strong>Estornar</strong>: o original fica no
         histórico.
       </p>
+    </Layout>,
+  );
+});
+
+/** RN07: despesas sem comprovante do mês. */
+lancamentos.get("/sem-comprovante", async (c) => {
+  const mes = c.req.query("mes");
+  const competencia = mes && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes) ? mes : ((await ultimoMesComMovimento(c.env.DB)) ?? competenciaAtual());
+  const lista = await despesasSemComprovante(c.env.DB, competencia);
+  return c.html(
+    <Layout titulo="Despesas sem comprovante" aba="lancamentos">
+      <a class="voltar" href={c.req.query("voltar")?.startsWith("/sindico/") ? c.req.query("voltar")! : `/sindico/lancamentos?mes=${competencia}`}>‹ Voltar</a>
+      <header class="topo">
+        <div>
+          <span class="sub">{nomeDaCompetencia(competencia)}</span>
+          <h1>Sem comprovante</h1>
+        </div>
+      </header>
+      {lista.length === 0 ? (
+        <div class="aviso ok">Todas as despesas do mês têm comprovante.</div>
+      ) : (
+        <div class="lista">
+          {lista.map((d) => (
+            <a class="item linha" href={`/sindico/lancamentos/${d.id}`}>
+              <div>
+                <span class="titulo">{d.descricao}</span>
+                <span class="pequeno">
+                  {formatarData(d.data, true)} · {d.categoria} · anexar ›
+                </span>
+              </div>
+              <Valor valor={d.valor} />
+            </a>
+          ))}
+        </div>
+      )}
     </Layout>,
   );
 });
@@ -191,6 +240,20 @@ lancamentos.get("/:id", async (c) => {
         )}
         {l.estornoDeId && <a class="acao" href={`/sindico/lancamentos/${l.estornoDeId}`}>Ver lançamento original</a>}
       </section>
+
+      {ativo && l.tipo === "DESPESA" && (
+        <details class="cartao" open={!l.comprovante}>
+          <summary><h2 style="display:inline">{l.comprovante ? "Trocar comprovante" : "Anexar comprovante"}</h2></summary>
+          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/comprovante`} enctype="multipart/form-data">
+            <label>
+              Arquivo (PDF ou foto, até 10 MB)
+              <input type="file" name="comprovante" accept="application/pdf,image/*" required />
+            </label>
+            <span class="pequeno">O lançamento não muda; os moradores verão o comprovante quando o mês for publicado.</span>
+            <button class="botao" type="submit">Enviar</button>
+          </form>
+        </details>
+      )}
 
       {podeReclassificar && (
         <a class="botao largo" href={`/sindico/extrato/classificar/${l.linhaExtratoId}`}>
@@ -264,4 +327,18 @@ lancamentos.post("/:id/reclassificar", async (c) => {
   );
   if (!r.ok) return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
   return c.redirect(`/sindico/lancamentos/${r.novoId}?ok=${encodeURIComponent("Reclassificado.")}`, 303);
+});
+
+lancamentos.post("/:id/comprovante", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.notFound();
+  const arquivo = (await c.req.parseBody()).comprovante;
+  if (!(arquivo instanceof File) || arquivo.size === 0) {
+    return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent("Escolha o arquivo.")}`, 303);
+  }
+  const erro = validarComprovante(arquivo);
+  if (erro) return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent(erro)}`, 303);
+  const r = await anexarComprovante(c.env, id, { nome: arquivo.name, type: arquivo.type, bytes: await arquivo.arrayBuffer() }, c.get("usuario")!.id);
+  if (!r.ok) return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
+  return c.redirect(`/sindico/lancamentos/${id}?ok=${encodeURIComponent(r.trocou ? "Comprovante trocado." : "Comprovante anexado.")}`, 303);
 });
