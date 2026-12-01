@@ -51,6 +51,11 @@ const CSS = `
   .botao.largo { width:100%; height:52px; }
   form.campos { display:flex; flex-direction:column; gap:10px; }
   label { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:500; }
+  select { height:44px; border:1px solid #D5DAD3; border-radius:10px; padding:0 10px; font:15px Inter, system-ui, sans-serif; background:var(--branco); }
+  details > summary { cursor:pointer; list-style:none; }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary h2::after { content:' ›'; color:var(--sub); }
+  details[open] > summary h2::after { content:''; }
   input[type=text], input[type=email] { height:44px; border:1px solid #D5DAD3; border-radius:10px; padding:0 12px; font:15px Inter, system-ui, sans-serif; background:var(--branco); }
   .aviso { border-radius:12px; padding:12px 14px; font-size:13px; line-height:1.45; }
   .aviso.erro { background:#FDECEA; color:#8A1C12; }

@@ -5,7 +5,7 @@ export const CATEGORIA = {
   ESTORNO_BANCO: "Estorno do banco",
 } as const;
 
-export const CONTA = { CORRENTE: 1, APLICACAO: 2, CARTAO: 3, REEMBOLSOS: 4 } as const;
+export { CONTA } from "../domain/classificacao";
 
 export interface Categoria {
   id: number;
