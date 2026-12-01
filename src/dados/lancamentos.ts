@@ -1,0 +1,123 @@
+import type { Competencia } from "../domain/calendario";
+import { conciliar, planejarEstorno, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
+import { auditar } from "./auditoria";
+import { CONTA } from "./categorias";
+
+export interface LancamentoTela extends LancamentoBase {
+  categoria: string;
+  contaNome: string;
+  comprovante: boolean;
+}
+
+const SELECT_LANCAMENTO = `
+  SELECT l.id, l.conta_id AS conta, l.data, l.tipo, l.categoria_id AS categoriaId, l.valor_centavos AS valor,
+         l.descricao_publica AS descricao, l.origem, l.linha_extrato_id AS linhaExtratoId, l.unidade_id AS unidadeId,
+         l.estorno_de_id AS estornoDeId,
+         EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id) AS estornado,
+         c.nome AS categoria, k.nome AS contaNome,
+         EXISTS (SELECT 1 FROM comprovante p WHERE p.lancamento_id = l.id) AS comprovante
+  FROM lancamento l JOIN categoria c ON c.id = l.categoria_id JOIN conta k ON k.id = l.conta_id`;
+
+function normalizar(r: Record<string, unknown>): LancamentoTela {
+  return { ...(r as unknown as LancamentoTela), estornado: Boolean(r.estornado), comprovante: Boolean(r.comprovante) };
+}
+
+export async function listarDoMes(db: D1Database, competencia: Competencia): Promise<LancamentoTela[]> {
+  const r = await db.prepare(`${SELECT_LANCAMENTO} WHERE substr(l.data,1,7) = ?1 ORDER BY l.data DESC, l.id DESC`).bind(competencia).all();
+  return r.results.map(normalizar);
+}
+
+export async function obterLancamento(db: D1Database, id: number) {
+  const l = await db.prepare(`${SELECT_LANCAMENTO} WHERE l.id = ?1`).bind(id).first();
+  if (!l) return undefined;
+  const lanc = normalizar(l);
+  const [linha, mesmaLinha] = await db.batch([
+    db.prepare("SELECT memo, status FROM linha_extrato WHERE id = ?1").bind(lanc.linhaExtratoId),
+    db.prepare(`${SELECT_LANCAMENTO} WHERE l.linha_extrato_id = ?1 ORDER BY l.id`).bind(lanc.linhaExtratoId),
+  ]);
+  return {
+    lancamento: lanc,
+    memo: (linha!.results[0] as { memo: string } | undefined)?.memo ?? null,
+    mesmaLinha: mesmaLinha!.results.map((r) => normalizar(r as Record<string, unknown>)),
+  };
+}
+
+export async function estornar(
+  db: D1Database,
+  id: number,
+  motivo: string,
+  usuarioId: number,
+): Promise<{ ok: true; reabriuLinha: boolean } | { ok: false; erro: string }> {
+  if (motivo.trim().length < 3) return { ok: false, erro: "Informe o motivo do estorno." };
+  const dados = await obterLancamento(db, id);
+  if (!dados) return { ok: false, erro: "Lançamento não encontrado." };
+  const fechadas = await db.prepare("SELECT ano_mes FROM competencia WHERE status = 'FECHADA'").all<{ ano_mes: string }>();
+  const fechada = new Set(fechadas.results.map((r) => r.ano_mes));
+
+  const plano = planejarEstorno(dados.lancamento, dados.mesmaLinha, (c) => fechada.has(c));
+  if (!plano.ok) return plano;
+
+  // Cada estorno só entra se o original ainda não tiver estorno (protege contra clique duplo).
+  const stmts: D1PreparedStatement[] = plano.estornos.map((e) =>
+    db
+      .prepare(
+        `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'MANUAL', ?7, ?8, ?9
+         WHERE NOT EXISTS (SELECT 1 FROM lancamento WHERE estorno_de_id = ?7)`,
+      )
+      .bind(e.conta, e.data, e.tipo, e.categoriaId, e.valor, e.descricao, e.estornoDe, usuarioId, e.unidadeId),
+  );
+  if (plano.reabrirLinha !== null) {
+    stmts.push(db.prepare("UPDATE linha_extrato SET status = 'A_CLASSIFICAR' WHERE id = ?1").bind(plano.reabrirLinha));
+  }
+  stmts.push(
+    auditar(db, {
+      usuarioId,
+      acao: "ESTORNAR",
+      entidade: "lancamento",
+      antes: { lancamento: id },
+      depois: { motivo: motivo.trim().slice(0, 200), estornos: plano.estornos, linhaReaberta: plano.reabrirLinha },
+    }),
+  );
+  await db.batch(stmts);
+  return { ok: true, reabriuLinha: plano.reabrirLinha !== null };
+}
+
+export interface ConciliacaoMes extends Conciliacao {
+  competencia: Competencia;
+  periodoFim: string;
+}
+
+/**
+ * Conciliação (RN12) de todos os meses com extrato importado (ou só de um).
+ * Usa a importação mais completa de cada mês (maior data final).
+ */
+export async function conciliacoes(db: D1Database, competencia?: Competencia): Promise<ConciliacaoMes[]> {
+  const r = await db
+    .prepare(
+      `WITH ultima AS (
+         SELECT substr(periodo_inicio,1,7) AS competencia, periodo_fim, saldo_final_arquivo,
+                ROW_NUMBER() OVER (PARTITION BY substr(periodo_inicio,1,7) ORDER BY periodo_fim DESC, id DESC) AS n
+         FROM importacao WHERE conta_id = ?1)
+       SELECT u.competencia, u.periodo_fim AS periodoFim, u.saldo_final_arquivo AS saldoExtrato,
+              (SELECT COALESCE(SUM(valor_centavos),0) FROM lancamento WHERE conta_id = ?1 AND data <= u.periodo_fim) AS saldoCalculado,
+              (SELECT COUNT(*) FROM linha_extrato WHERE status = 'A_CLASSIFICAR' AND substr(data,1,7) = u.competencia) AS pendentes,
+              (SELECT COUNT(*) FROM linha_extrato WHERE status = 'IGNORADA' AND substr(data,1,7) = u.competencia) AS ignoradas
+       FROM ultima u WHERE u.n = 1 AND (?2 IS NULL OR u.competencia = ?2)
+       ORDER BY u.competencia`,
+    )
+    .bind(CONTA.CORRENTE, competencia ?? null)
+    .all<{ competencia: string; periodoFim: string; saldoExtrato: number; saldoCalculado: number; pendentes: number; ignoradas: number }>();
+  return r.results.map((m) => ({ ...conciliar(m), competencia: m.competencia, periodoFim: m.periodoFim }));
+}
+
+/** Mês mais recente com lançamento ou extrato (para abrir a tela de lançamentos). */
+export async function ultimoMesComMovimento(db: D1Database): Promise<Competencia | null> {
+  const r = await db
+    .prepare(
+      `SELECT MAX(m) AS m FROM (SELECT MAX(substr(data,1,7)) AS m FROM lancamento
+                               UNION ALL SELECT MAX(substr(periodo_inicio,1,7)) FROM importacao)`,
+    )
+    .first<{ m: string | null }>();
+  return r?.m ?? null;
+}

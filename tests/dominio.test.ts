@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatarBRL, paraCentavos } from "../src/domain/dinheiro";
-import { lerPix } from "../src/domain/pix";
+import { lerPix, resumirMemo } from "../src/domain/pix";
 import { alocarContribuicoes, competencias } from "../src/domain/contribuicoes";
 import { lerOfx } from "../src/domain/ofx";
 
@@ -75,5 +75,15 @@ describe("ofx", () => {
     expect(e.transacoes).toHaveLength(1);
     expect(e.transacoes[0]).toMatchObject({ fitid: "a1", data: "2026-01-05", valor: 12000, memo: "Teste" });
     expect(e.saldoFinal).toBe(12000);
+  });
+});
+
+describe("resumo do MEMO", () => {
+  it("encurta Pix e mantém o resto", () => {
+    expect(resumirMemo("Transferência recebida pelo Pix - Fulana Sá - •••.123.456-•• - BANCO X (0001) Agência: 1 Conta: 2-3")).toBe(
+      "Pix recebido · FULANA SA · •••.123.456-••",
+    );
+    expect(resumirMemo("Transferência enviada pelo Pix - Fulano (Transferência enviada)")).toBe("Pix enviado · FULANO");
+    expect(resumirMemo(" Débito em conta ")).toBe("Débito em conta");
   });
 });

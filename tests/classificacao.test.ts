@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { CONTA, planejarClassificacao, validarComprovante, type CategoriaRef } from "../src/domain/classificacao";
+
+const categorias: CategoriaRef[] = [
+  { nome: "Contribuição mensal", tipo: "RECEITA" },
+  { nome: "Outras receitas", tipo: "RECEITA" },
+  { nome: "Limpeza", tipo: "DESPESA" },
+  { nome: "Aplicação / resgate do fundo de reserva", tipo: "MOVIMENTACAO" },
+  { nome: "Pagamento da fatura do cartão", tipo: "MOVIMENTACAO" },
+  { nome: "Saldo transferido da conta anterior", tipo: "MOVIMENTACAO" },
+  { nome: "Reembolso a morador", tipo: "MOVIMENTACAO" },
+];
+const credito = { data: "2026-06-05", valor: 48000 };
+const debito = { data: "2026-06-10", valor: -17500 };
+
+describe("classificação de linha do extrato", () => {
+  it("contribuição: receita na corrente, com a casa, descrição genérica", () => {
+    expect(planejarClassificacao(credito, { tipo: "CONTRIBUICAO", unidadeId: 3 }, categorias)).toEqual({
+      ok: true,
+      valor: [
+        { conta: CONTA.CORRENTE, data: "2026-06-05", tipo: "RECEITA", categoria: "Contribuição mensal", valor: 48000, descricao: "Contribuição mensal", unidadeId: 3 },
+      ],
+    });
+  });
+
+  it("contribuição exige crédito e casa válida", () => {
+    expect(planejarClassificacao(debito, { tipo: "CONTRIBUICAO", unidadeId: 3 }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(credito, { tipo: "CONTRIBUICAO", unidadeId: 10 }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(credito, { tipo: "CONTRIBUICAO", unidadeId: NaN }, categorias)).toMatchObject({ ok: false });
+  });
+
+  it("despesa: usa a categoria como descrição padrão e limpa espaços", () => {
+    const r = planejarClassificacao(debito, { tipo: "DESPESA", categoria: "Limpeza", descricao: "  " }, categorias);
+    expect(r).toMatchObject({ ok: true, valor: [{ tipo: "DESPESA", categoria: "Limpeza", valor: -17500, descricao: "Limpeza", unidadeId: null }] });
+    const r2 = planejarClassificacao(debito, { tipo: "DESPESA", categoria: "Limpeza", descricao: " Limpeza   mensal " }, categorias);
+    expect(r2).toMatchObject({ ok: true, valor: [{ descricao: "Limpeza mensal" }] });
+  });
+
+  it("sinal precisa bater com o tipo", () => {
+    expect(planejarClassificacao(credito, { tipo: "DESPESA", categoria: "Limpeza", descricao: "" }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(debito, { tipo: "RECEITA", categoria: "Outras receitas", descricao: "" }, categorias)).toMatchObject({ ok: false });
+  });
+
+  it("categoria precisa existir e ser do tipo escolhido", () => {
+    expect(planejarClassificacao(debito, { tipo: "DESPESA", categoria: "Outras receitas", descricao: "" }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(debito, { tipo: "DESPESA", categoria: "Inexistente", descricao: "" }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(credito, { tipo: "RECEITA", categoria: "Contribuição mensal", descricao: "" }, categorias)).toMatchObject({ ok: false });
+  });
+
+  it("aplicação no fundo de reserva sai da corrente e entra na aplicação", () => {
+    const r = planejarClassificacao(
+      { data: "2025-01-27", valor: -1000000 },
+      { tipo: "MOVIMENTACAO", categoria: "Aplicação / resgate do fundo de reserva", descricao: "Aplicação no fundo de reserva" },
+      categorias,
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      valor: [
+        { conta: CONTA.CORRENTE, valor: -1000000 },
+        { conta: CONTA.APLICACAO, valor: 1000000 },
+      ],
+    });
+  });
+
+  it("pagamento de fatura abate o cartão; saldo transferido não tem contrapartida", () => {
+    const fatura = planejarClassificacao(debito, { tipo: "MOVIMENTACAO", categoria: "Pagamento da fatura do cartão", descricao: "" }, categorias);
+    expect(fatura).toMatchObject({ ok: true, valor: [{ conta: CONTA.CORRENTE, valor: -17500 }, { conta: CONTA.CARTAO, valor: 17500 }] });
+    const aporte = planejarClassificacao(credito, { tipo: "MOVIMENTACAO", categoria: "Saldo transferido da conta anterior", descricao: "" }, categorias);
+    expect(aporte.ok && aporte.valor).toHaveLength(1);
+  });
+
+  it("reembolso fica para a Sprint 3", () => {
+    expect(planejarClassificacao(debito, { tipo: "MOVIMENTACAO", categoria: "Reembolso a morador", descricao: "" }, categorias)).toMatchObject({ ok: false });
+  });
+
+  it("ignorar exige motivo e não gera lançamento", () => {
+    expect(planejarClassificacao(debito, { tipo: "IGNORAR", motivo: " " }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(debito, { tipo: "IGNORAR", motivo: "Teste do banco" }, categorias)).toEqual({ ok: true, valor: [] });
+  });
+
+  it("comprovante: PDF ou imagem até 10 MB", () => {
+    expect(validarComprovante({ type: "application/pdf", size: 1000 })).toBeUndefined();
+    expect(validarComprovante({ type: "image/jpeg", size: 1000 })).toBeUndefined();
+    expect(validarComprovante({ type: "text/html", size: 1000 })).toMatch(/PDF ou imagem/);
+    expect(validarComprovante({ type: "application/pdf", size: 11 * 1024 * 1024 })).toMatch(/10 MB/);
+  });
+});
