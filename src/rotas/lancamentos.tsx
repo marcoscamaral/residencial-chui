@@ -5,7 +5,9 @@ import { formatarBRL } from "../domain/dinheiro";
 import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { mesVizinho, totaisDoMes, type Conciliacao } from "../domain/lancamentos";
 import { resumirMemo } from "../domain/pix";
-import { conciliacoes, estornar, listarDoMes, obterLancamento, ultimoMesComMovimento, type LancamentoTela } from "../dados/lancamentos";
+import { listarCategorias } from "../dados/categorias";
+import { hojeEmBrasilia } from "../domain/calendario";
+import { conciliacoes, estornar, listarDoMes, trocarCategoria, obterLancamento, ultimoMesComMovimento, type LancamentoTela } from "../dados/lancamentos";
 
 /** Lançamentos do mês, estorno e conciliação (montado em /sindico/lancamentos). */
 export const lancamentos = new Hono<Ambiente>();
@@ -152,6 +154,8 @@ lancamentos.get("/:id", async (c) => {
   // Do extrato: corrige-se reclassificando (o movimento continua no caixa). Manual: estorno.
   const podeReclassificar = ativo && l.linhaExtratoId !== null;
   const podeEstornar = ativo && l.linhaExtratoId === null && l.origem !== "SISTEMA";
+  const podeTrocar = podeEstornar && l.tipo !== "MOVIMENTACAO";
+  const categorias = podeTrocar ? (await listarCategorias(c.env.DB)).filter((k) => k.tipo === l.tipo) : [];
   const contrapartidas = dados.mesmaLinha.filter((x) => x.id !== l.id && !x.estornado);
 
   return c.html(
@@ -194,6 +198,28 @@ lancamentos.get("/:id", async (c) => {
         </a>
       )}
 
+      {podeTrocar && (
+        <details class="cartao" open>
+          <summary><h2 style="display:inline">Reclassificar</h2></summary>
+          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/reclassificar`}>
+            <label>
+              Categoria
+              <select name="categoria" required>
+                {categorias.map((k) => (
+                  <option value={k.nome} selected={k.nome === l.categoria}>{k.nome}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Descrição para os moradores
+              <input type="text" name="descricao" maxlength={80} value={l.descricao} />
+            </label>
+            <span class="pequeno">O lançamento atual é estornado e o novo entra no lugar; reembolso e comprovante acompanham.</span>
+            <button class="botao" type="submit">Salvar</button>
+          </form>
+        </details>
+      )}
+
       {podeEstornar && (
         <details class="cartao">
           <summary><h2 style="display:inline">Estornar</h2></summary>
@@ -223,4 +249,19 @@ lancamentos.post("/:id/estornar", async (c) => {
   if (!r.ok) return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
   const msg = r.reabriuLinha ? "Estornado. A linha do extrato voltou para a fila." : "Estornado.";
   return c.redirect(`/sindico/lancamentos/${id}?ok=${encodeURIComponent(msg)}`, 303);
+});
+
+lancamentos.post("/:id/reclassificar", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.notFound();
+  const form = await c.req.parseBody();
+  const r = await trocarCategoria(
+    c.env.DB,
+    id,
+    { categoria: String(form.categoria ?? ""), descricao: String(form.descricao ?? "") },
+    c.get("usuario")!.id,
+    hojeEmBrasilia(),
+  );
+  if (!r.ok) return c.redirect(`/sindico/lancamentos/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
+  return c.redirect(`/sindico/lancamentos/${r.novoId}?ok=${encodeURIComponent("Reclassificado.")}`, 303);
 });

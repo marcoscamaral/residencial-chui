@@ -94,3 +94,24 @@ export function mesVizinho(c: Competencia, passo: 1 | -1): Competencia {
   const d = new Date(Date.UTC(a, m - 1 + passo, 1));
   return d.toISOString().slice(0, 7);
 }
+
+/**
+ * Reclassificação de lançamento manual (ex.: despesa paga por morador): troca categoria e descrição,
+ * mantendo conta, valor, data e casa. Gera o estorno do original e o lançamento novo (RN08).
+ */
+export function planejarTrocaDeCategoria(
+  alvo: LancamentoBase,
+  nova: { categoria: string; descricao: string },
+  categorias: { nome: string; tipo: TipoLancamento }[],
+  categoriaAtual: string,
+): { ok: true; descricao: string } | { ok: false; erro: string } {
+  if (alvo.linhaExtratoId !== null) return { ok: false, erro: "Lançamento do extrato: use Reclassificar." };
+  if (alvo.estornoDeId !== null || alvo.estornado) return { ok: false, erro: "Lançamento estornado não pode ser reclassificado." };
+  if (alvo.origem === "SISTEMA") return { ok: false, erro: "Lançamento automático não pode ser reclassificado." };
+  if (alvo.tipo === "MOVIMENTACAO") return { ok: false, erro: "Movimentação não pode trocar de categoria." };
+  const cat = categorias.find((k) => k.nome === nova.categoria);
+  if (!cat || cat.tipo !== alvo.tipo) return { ok: false, erro: `Escolha uma categoria de ${alvo.tipo === "DESPESA" ? "despesa" : "receita"}.` };
+  const descricao = (nova.descricao.replace(/\s+/g, " ").trim() || cat.nome).slice(0, 80);
+  if (cat.nome === categoriaAtual && descricao === alvo.descricao) return { ok: false, erro: "Nada mudou." };
+  return { ok: true, descricao };
+}

@@ -283,7 +283,11 @@ extrato.get("/classificar/:id", async (c) => {
 
   return c.html(
     <Layout titulo="Classificar linha" aba="lancamentos">
-      <a class="voltar" href="/sindico/extrato/classificar">‹ Fila</a>
+      {linha.status === "CLASSIFICADA" ? (
+        <a class="voltar" href={`/sindico/lancamentos?mes=${linha.data.slice(0, 7)}`}>‹ Lançamentos</a>
+      ) : (
+        <a class="voltar" href="/sindico/extrato/classificar">‹ Fila</a>
+      )}
       <h1>{linha.status === "CLASSIFICADA" ? "Reclassificar" : "Classificar"}</h1>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 
@@ -336,6 +340,7 @@ extrato.get("/classificar/:id", async (c) => {
               <summary><h2 style="display:inline">Contribuição de uma casa</h2></summary>
               <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
                 <input type="hidden" name="versao" value={linha.versao ?? ""} />
+                {!pendente && <input type="hidden" name="origem" value="reclassificar" />}
                 <input type="hidden" name="tipo" value="CONTRIBUICAO" />
                 <label>
                   Casa
@@ -350,6 +355,12 @@ extrato.get("/classificar/:id", async (c) => {
                   <input type="checkbox" name="aprender_pagador" value="1" checked style="width:18px;height:18px" />
                   Cadastrar quem pagou como pagador desta casa
                 </label>
+                {!pendente && (
+                  <label style="flex-direction:row;align-items:center;gap:8px;font-weight:400">
+                    <input type="checkbox" name="corrigir_pagador" value="1" style="width:18px;height:18px" />
+                    Se quem pagou estiver cadastrado em outra casa, passar para esta
+                  </label>
+                )}
                 <span class="pequeno">A baixa por mês de referência é feita na tela de Cobranças (Sprint 3).</span>
                 <button class="botao" type="submit">Confirmar</button>
               </form>
@@ -360,6 +371,7 @@ extrato.get("/classificar/:id", async (c) => {
             <summary><h2 style="display:inline">{credito ? "Outra receita" : "Despesa"}</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`} enctype="multipart/form-data">
                 <input type="hidden" name="versao" value={linha.versao ?? ""} />
+                {!pendente && <input type="hidden" name="origem" value="reclassificar" />}
               <input type="hidden" name="tipo" value={credito ? "RECEITA" : "DESPESA"} />
               <label>
                 Categoria
@@ -396,6 +408,7 @@ extrato.get("/classificar/:id", async (c) => {
               ) : (
                 <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
                 <input type="hidden" name="versao" value={linha.versao ?? ""} />
+                {!pendente && <input type="hidden" name="origem" value="reclassificar" />}
                   <input type="hidden" name="tipo" value="REEMBOLSO" />
                   <label>
                     Casa
@@ -419,6 +432,7 @@ extrato.get("/classificar/:id", async (c) => {
             <summary><h2 style="display:inline">Movimentação entre contas</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
                 <input type="hidden" name="versao" value={linha.versao ?? ""} />
+                {!pendente && <input type="hidden" name="origem" value="reclassificar" />}
               <input type="hidden" name="tipo" value="MOVIMENTACAO" />
               <label>
                 Tipo
@@ -468,10 +482,14 @@ extrato.post("/classificar/:id", async (c) => {
     versao: typeof form.versao === "string" ? form.versao : null,
     comprovante,
     aprenderPagador: form.aprender_pagador === "1",
+    corrigirPagador: form.corrigir_pagador === "1",
   });
   if (!r.ok) return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent(r.erro)}`, 303);
 
   const linha = (await obterLinha(c.env.DB, id))!;
+  if (form.origem === "reclassificar") {
+    return c.redirect(`/sindico/extrato/classificar/${id}?ok=${encodeURIComponent(`Reclassificado.${r.aprendeu ? ` ${r.aprendeu}` : ""}`)}`, 303);
+  }
   const proxima = await proximaPendente(c.env.DB, linha);
   const ok = encodeURIComponent(`${tipo === "A_CLASSIFICAR" ? "Linha voltou para a fila." : "Linha classificada."}${r.aprendeu ? ` ${r.aprendeu}` : ""}`);
   return c.redirect(proxima ? `/sindico/extrato/classificar/${proxima}?ok=${ok}` : `/sindico/extrato/classificar?ok=${ok}`, 303);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conciliar, mesVizinho, planejarEstorno, totaisDoMes, type LancamentoBase } from "../src/domain/lancamentos";
+import { conciliar, mesVizinho, planejarEstorno, planejarTrocaDeCategoria, totaisDoMes, type LancamentoBase } from "../src/domain/lancamentos";
 
 const base: LancamentoBase = {
   id: 1, conta: 1, data: "2026-06-10", tipo: "DESPESA", categoriaId: 8, valor: -17500, descricao: "Limpeza",
@@ -69,5 +69,23 @@ describe("mês vizinho", () => {
     expect(mesVizinho("2026-12", 1)).toBe("2027-01");
     expect(mesVizinho("2025-01", -1)).toBe("2024-12");
     expect(mesVizinho("2026-06", 1)).toBe("2026-07");
+  });
+});
+
+describe("troca de categoria de lançamento manual", () => {
+  const manual = { ...base, origem: "MANUAL" as const, linhaExtratoId: null, conta: 4, unidadeId: 8 };
+  const cats = [
+    { nome: "Limpeza", tipo: "DESPESA" as const },
+    { nome: "Manutenção e reparos", tipo: "DESPESA" as const },
+    { nome: "Outras receitas", tipo: "RECEITA" as const },
+  ];
+  it("troca categoria e descrição de despesa", () => {
+    expect(planejarTrocaDeCategoria(manual, { categoria: "Manutenção e reparos", descricao: " Portão " }, cats, "Limpeza")).toEqual({ ok: true, descricao: "Portão" });
+  });
+  it("recusa tipo diferente, nada mudou, extrato e estornado", () => {
+    expect(planejarTrocaDeCategoria(manual, { categoria: "Outras receitas", descricao: "" }, cats, "Limpeza")).toMatchObject({ ok: false });
+    expect(planejarTrocaDeCategoria(manual, { categoria: "Limpeza", descricao: "Limpeza" }, cats, "Limpeza")).toMatchObject({ ok: false, erro: "Nada mudou." });
+    expect(planejarTrocaDeCategoria(base, { categoria: "Manutenção e reparos", descricao: "" }, cats, "Limpeza")).toMatchObject({ ok: false });
+    expect(planejarTrocaDeCategoria({ ...manual, estornado: true }, { categoria: "Manutenção e reparos", descricao: "" }, cats, "Limpeza")).toMatchObject({ ok: false });
   });
 });

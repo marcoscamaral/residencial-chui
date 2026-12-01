@@ -146,6 +146,8 @@ export interface OpcoesClassificacao {
   dataCorrecao?: string;
   comprovante?: ArquivoComprovanteInfo;
   automatica?: boolean;
+  /** Contribuição para outra casa: move o pagador cadastrado em outra casa para esta. */
+  corrigirPagador?: boolean;
 }
 
 /**
@@ -288,7 +290,24 @@ export async function statementsDefinir(
     ctx.regras = ctx.regras.filter((r) => !(r.nome === regra.nome && r.documento === regra.documento)).concat(regra);
     aprendeu = "O sistema vai lembrar desta classificação.";
   }
-  const pagador = (opcoes.aprenderPagador ?? true) ? pagadorAprendido(linha.memo, c) : undefined;
+  const pagador = (opcoes.aprenderPagador ?? true) || opcoes.corrigirPagador ? pagadorAprendido(linha.memo, c) : undefined;
+  if (pagador && opcoes.corrigirPagador) {
+    const outros = ctx.pagadores.filter(
+      (p) => p.unidadeId !== pagador.unidadeId && (p.documento && pagador.documento ? p.documento === pagador.documento : p.nome === pagador.nome),
+    );
+    if (outros.length) {
+      stmts.push(
+        db
+          .prepare(
+            `DELETE FROM pagador WHERE unidade_id <> ?1
+               AND ((?3 IS NOT NULL AND doc_mascarado = ?3) OR (?3 IS NULL AND nome_no_extrato = ?2))`,
+          )
+          .bind(pagador.unidadeId, pagador.nome, pagador.documento),
+        auditar(db, { usuarioId, acao: "MOVER", entidade: "pagador", antes: outros, depois: pagador }),
+      );
+      ctx.pagadores = ctx.pagadores.filter((p) => !outros.includes(p));
+    }
+  }
   if (pagador && !conflitoPagador(pagador.unidadeId, pagador, ctx.pagadores)) {
     stmts.push(
       db
@@ -318,7 +337,7 @@ export async function classificarLinha(
   linhaId: number,
   c: Classificacao,
   usuarioId: number,
-  opcoes: { versao: string | null; comprovante?: ArquivoComprovante; aprenderPagador?: boolean },
+  opcoes: { versao: string | null; comprovante?: ArquivoComprovante; aprenderPagador?: boolean; corrigirPagador?: boolean },
 ): Promise<{ ok: true; aprendeu?: string } | { ok: false; erro: string }> {
   const db = env.DB;
   const linha = await obterLinha(db, linhaId);
@@ -343,6 +362,7 @@ export async function classificarLinha(
   const st = await statementsDefinir(db, linha, c, plano.valor, usuarioId, await carregarContexto(db), {
     versao: opcoes.versao,
     aprenderPagador: opcoes.aprenderPagador,
+    corrigirPagador: opcoes.corrigirPagador,
     dataCorrecao: fechado ? hojeEmBrasilia() : undefined,
     comprovante,
   });
