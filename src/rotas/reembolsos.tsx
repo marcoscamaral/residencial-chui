@@ -61,7 +61,10 @@ reembolsos.get("/", async (c) => {
             Comprovante (PDF ou foto)
             <input type="file" name="comprovante" accept="application/pdf,image/*" />
           </label>
-          <span class="pequeno">Os moradores veem só “Reembolso de despesa”, sem a casa.</span>
+          <span class="pequeno">
+            Os moradores veem só “Reembolso de despesa”, sem a casa. Falta um tipo?{" "}
+            <a class="acao" href="/sindico/categorias?voltar=%2Fsindico%2Freembolsos">Incluir novo tipo</a>
+          </span>
           <button class="botao" type="submit">Registrar</button>
         </form>
       </section>
