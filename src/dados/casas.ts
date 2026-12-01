@@ -1,5 +1,5 @@
 import { auditar } from "./auditoria";
-import type { NovoMorador } from "../domain/cadastro";
+import { conflitoPagador, type NovoMorador, type NovoPagador, type PagadorExistente } from "../domain/cadastro";
 
 export interface ResumoCasa {
   id: number;
@@ -89,4 +89,54 @@ export async function alterarAtivo(
     }),
   ]);
   return { unidadeId: antes.unidade_id };
+}
+
+// ===== Pagadores (só o síndico vê) =====
+
+export interface Pagador {
+  id: number;
+  nome: string;
+  documento: string | null;
+}
+
+export async function listarPagadores(db: D1Database, unidadeId: number): Promise<Pagador[]> {
+  const r = await db
+    .prepare("SELECT id, nome_no_extrato AS nome, doc_mascarado AS documento FROM pagador WHERE unidade_id = ?1 ORDER BY nome_no_extrato")
+    .bind(unidadeId)
+    .all<Pagador>();
+  return r.results;
+}
+
+/** Inclui o pagador se não houver conflito com os já cadastrados; devolve a mensagem de conflito, se houver. */
+export async function incluirPagador(
+  db: D1Database,
+  unidadeId: number,
+  p: NovoPagador,
+  usuarioId: number,
+): Promise<string | undefined> {
+  const existentes = await db
+    .prepare("SELECT unidade_id AS unidadeId, nome_no_extrato AS nome, doc_mascarado AS documento FROM pagador")
+    .all<PagadorExistente>();
+  const conflito = conflitoPagador(unidadeId, p, existentes.results);
+  if (conflito) return conflito;
+  await db.batch([
+    db
+      .prepare("INSERT INTO pagador (unidade_id, nome_no_extrato, doc_mascarado) VALUES (?1, ?2, ?3)")
+      .bind(unidadeId, p.nome, p.documento),
+    auditar(db, { usuarioId, acao: "INCLUIR", entidade: "pagador", depois: { ...p, unidade_id: unidadeId } }),
+  ]);
+  return undefined;
+}
+
+export async function removerPagador(db: D1Database, unidadeId: number, pagadorId: number, usuarioId: number): Promise<boolean> {
+  const antes = await db
+    .prepare("SELECT id, unidade_id, nome_no_extrato, doc_mascarado FROM pagador WHERE id = ?1 AND unidade_id = ?2")
+    .bind(pagadorId, unidadeId)
+    .first();
+  if (!antes) return false;
+  await db.batch([
+    db.prepare("DELETE FROM pagador WHERE id = ?1").bind(pagadorId),
+    auditar(db, { usuarioId, acao: "REMOVER", entidade: "pagador", antes }),
+  ]);
+  return true;
 }

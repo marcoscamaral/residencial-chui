@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
-import { lerUnidade, validarMorador } from "../domain/cadastro";
-import { alterarAtivo, incluirMorador, listarCasas, obterCasa } from "../dados/casas";
+import { lerUnidade, validarMorador, validarPagador } from "../domain/cadastro";
+import { alterarAtivo, incluirMorador, incluirPagador, listarCasas, listarPagadores, obterCasa, removerPagador } from "../dados/casas";
 
 /** Cadastro de casas e moradores (montado em /sindico/casas; o acesso já é só do síndico). */
 export const casas = new Hono<Ambiente>();
@@ -50,6 +50,7 @@ casas.get("/:id", async (c) => {
   const casa = id ? await obterCasa(c.env.DB, id) : undefined;
   if (!casa) return c.notFound();
   const eu = c.get("usuario")!;
+  const pagadores = await listarPagadores(c.env.DB, casa.id);
 
   return c.html(
     <Layout titulo={casa.identificacao} aba="painel">
@@ -107,6 +108,44 @@ casas.get("/:id", async (c) => {
           (Zero Trust › Access › Applications › Policies › Emails).
         </div>
       </section>
+
+      <section class="cartao" aria-labelledby="pagadores">
+        <div class="cab">
+          <h2 id="pagadores">Pagadores</h2>
+          <span class="sub">só o síndico vê</span>
+        </div>
+        <span class="pequeno">
+          Nomes que aparecem no Pix recebido desta casa. Na importação do extrato, o sistema sugere a casa pelo documento e
+          depois pelo nome; o síndico sempre confirma.
+        </span>
+        {pagadores.length === 0 && <span class="sub">Nenhum pagador cadastrado.</span>}
+        {pagadores.map((p) => (
+          <div class="linha">
+            <div>
+              <span class="titulo">{p.nome}</span>
+              <span class="pequeno">{p.documento ?? "sem documento"}</span>
+            </div>
+            <form method="post" action={`/sindico/casas/${casa.id}/pagadores/${p.id}/remover`}>
+              <button class="botao secundario" type="submit">
+                Remover
+              </button>
+            </form>
+          </div>
+        ))}
+        <form class="campos" method="post" action={`/sindico/casas/${casa.id}/pagadores`}>
+          <label>
+            Nome como aparece no Pix
+            <input type="text" name="nome" required maxlength={120} autocomplete="off" />
+          </label>
+          <label>
+            Documento (opcional)
+            <input type="text" name="documento" maxlength={20} autocomplete="off" placeholder="123.456 (meio do CPF) ou CNPJ" />
+          </label>
+          <button class="botao" type="submit">
+            Incluir pagador
+          </button>
+        </form>
+      </section>
     </Layout>,
   );
 });
@@ -135,4 +174,25 @@ casas.post("/:id/moradores/:morador/ativo", async (c) => {
   if (!r) return c.notFound();
   const destino = r.unidadeId ? `/${r.unidadeId}` : "";
   return c.redirect(voltar(destino, { ok: ativo ? "Acesso reativado." : "Acesso desativado." }), 303);
+});
+
+casas.post("/:id/pagadores", async (c) => {
+  const id = lerUnidade(c.req.param("id"));
+  if (!id) return c.notFound();
+  const form = await c.req.parseBody();
+  const v = validarPagador({ nome: form.nome, documento: form.documento });
+  if (!v.ok) return c.redirect(voltar(`/${id}`, { erro: v.erro }), 303);
+
+  const conflito = await incluirPagador(c.env.DB, id, v.valor, c.get("usuario")!.id);
+  if (conflito) return c.redirect(voltar(`/${id}`, { erro: conflito }), 303);
+  return c.redirect(voltar(`/${id}`, { ok: `Pagador ${v.valor.nome} incluído.` }), 303);
+});
+
+casas.post("/:id/pagadores/:pagador/remover", async (c) => {
+  const id = lerUnidade(c.req.param("id"));
+  const pagadorId = Number(c.req.param("pagador"));
+  if (!id || !Number.isInteger(pagadorId)) return c.notFound();
+  const ok = await removerPagador(c.env.DB, id, pagadorId, c.get("usuario")!.id);
+  if (!ok) return c.notFound();
+  return c.redirect(voltar(`/${id}`, { ok: "Pagador removido." }), 303);
 });
