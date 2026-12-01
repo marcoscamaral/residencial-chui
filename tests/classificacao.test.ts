@@ -69,8 +69,16 @@ describe("classificação de linha do extrato", () => {
     expect(aporte.ok && aporte.valor).toHaveLength(1);
   });
 
-  it("reembolso fica para a Sprint 3", () => {
+  it("reembolso só pela opção própria: sai da corrente e abate a conta Reembolsos a pagar", () => {
     expect(planejarClassificacao(debito, { tipo: "MOVIMENTACAO", categoria: "Reembolso a morador", descricao: "" }, categorias)).toMatchObject({ ok: false });
+    expect(planejarClassificacao(debito, { tipo: "REEMBOLSO", unidadeId: 8 }, categorias)).toMatchObject({
+      ok: true,
+      valor: [
+        { conta: CONTA.CORRENTE, valor: -17500, categoria: "Reembolso a morador", descricao: "Reembolso de despesa", unidadeId: 8 },
+        { conta: CONTA.REEMBOLSOS, valor: 17500 },
+      ],
+    });
+    expect(planejarClassificacao(credito, { tipo: "REEMBOLSO", unidadeId: 8 }, categorias)).toMatchObject({ ok: false });
   });
 
   it("ignorar exige motivo e não gera lançamento", () => {

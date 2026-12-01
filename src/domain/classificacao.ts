@@ -14,11 +14,14 @@ export const CONTRAPARTIDA: Readonly<Record<string, number>> = {
   "Pagamento da fatura do cartão": CONTA.CARTAO,
 };
 
-/** Dependem do controle de reembolsos (Sprint 3); não aparecem na classificação ainda. */
-export const CATEGORIAS_SPRINT_3 = new Set(["Reembolso a morador", "Compensação de reembolso na contribuição"]);
+export const CATEGORIA_REEMBOLSO = "Reembolso a morador";
+
+/** Têm fluxo próprio (pagamento de reembolso, baixa com abatimento); não aparecem como movimentação comum. */
+export const CATEGORIAS_ESPECIAIS = new Set([CATEGORIA_REEMBOLSO, "Compensação de reembolso na contribuição"]);
 
 export type Classificacao =
   | { tipo: "CONTRIBUICAO"; unidadeId: number }
+  | { tipo: "REEMBOLSO"; unidadeId: number }
   | { tipo: TipoLancamento; categoria: string; descricao: string }
   | { tipo: "IGNORAR"; motivo: string };
 
@@ -78,10 +81,25 @@ export function planejarClassificacao(
     };
   }
 
+  if (c.tipo === "REEMBOLSO") {
+    if (linha.valor >= 0) return { ok: false, erro: "Pagamento de reembolso precisa ser um débito (Pix enviado)." };
+    if (!Number.isInteger(c.unidadeId) || c.unidadeId < 1 || c.unidadeId > 9) return { ok: false, erro: "Escolha a casa." };
+    const saida: LancamentoPlanejado = {
+      conta: CONTA.CORRENTE,
+      data: linha.data,
+      tipo: "MOVIMENTACAO",
+      categoria: CATEGORIA_REEMBOLSO,
+      valor: linha.valor,
+      descricao: "Reembolso de despesa",
+      unidadeId: c.unidadeId,
+    };
+    return { ok: true, valor: [saida, { ...saida, conta: CONTA.REEMBOLSOS, valor: -linha.valor }] };
+  }
+
   const categoria = categorias.find((k) => k.nome === c.categoria);
   if (!categoria || categoria.tipo !== c.tipo) return { ok: false, erro: "Escolha uma categoria válida." };
   if (categoria.nome === CATEGORIA_CONTRIBUICAO) return { ok: false, erro: "Use a opção Contribuição, escolhendo a casa." };
-  if (CATEGORIAS_SPRINT_3.has(categoria.nome)) return { ok: false, erro: "Reembolsos entram na próxima sprint." };
+  if (CATEGORIAS_ESPECIAIS.has(categoria.nome)) return { ok: false, erro: "Use a opção Pagamento de reembolso." };
   if (c.tipo === "RECEITA" && linha.valor <= 0) return { ok: false, erro: "Receita precisa ser um crédito (valor positivo)." };
   if (c.tipo === "DESPESA" && linha.valor >= 0) return { ok: false, erro: "Despesa precisa ser um débito (valor negativo)." };
 

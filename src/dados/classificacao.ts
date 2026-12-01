@@ -14,8 +14,10 @@ import {
   type ContextoSugestao,
   type Sugestao,
 } from "../domain/sugestao";
+import { alocarPagamento } from "../domain/reembolsos";
 import { auditar } from "./auditoria";
 import { listarCategorias } from "./categorias";
+import { reembolsosAbertos, recalcularReembolsos } from "./reembolsos";
 
 export interface LinhaExtrato {
   id: number;
@@ -56,6 +58,7 @@ export interface ArquivoComprovante {
 
 /** Tudo o que o sistema precisa para sugerir (poucas consultas, reaproveitadas na fila inteira). */
 export async function carregarContexto(db: D1Database): Promise<ContextoSugestao> {
+  const abertos = reembolsosAbertos(db);
   const [pagadores, regras, debitos] = await db.batch([
     db.prepare("SELECT unidade_id AS unidadeId, nome_no_extrato AS nome, doc_mascarado AS documento FROM pagador"),
     db.prepare(
@@ -80,6 +83,7 @@ export async function carregarContexto(db: D1Database): Promise<ContextoSugestao
     pagadores: pagadores!.results as unknown as ContextoSugestao["pagadores"],
     regras: regras!.results as unknown as ContextoSugestao["regras"],
     debitosEmConta: debitos!.results as unknown as ContextoSugestao["debitosEmConta"],
+    reembolsosAbertos: await abertos,
   };
 }
 
@@ -100,7 +104,21 @@ function statementsClassificacao(
   usuarioId: number,
   ctx: ContextoSugestao,
   aprenderPagador: boolean,
-): { stmts: D1PreparedStatement[]; aprendeu?: string } {
+): { stmts: D1PreparedStatement[]; aprendeu?: string } | { erro: string } {
+  // Pagamento de reembolso: abate os reembolsos em aberto da casa (RN06).
+  let pagamentos: { reembolsoId: number; valor: number }[] = [];
+  if (c.tipo === "REEMBOLSO") {
+    const abertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.unidadeId === c.unidadeId);
+    const aloc = alocarPagamento(linha.valor, abertos);
+    if (!aloc.ok) return { erro: aloc.erro };
+    pagamentos = aloc.pagamentos;
+    for (const p of pagamentos) {
+      const r = abertos.find((x) => x.id === p.reembolsoId)!;
+      r.saldo -= p.valor;
+    }
+    ctx.reembolsosAbertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.saldo > 0);
+  }
+
   const pendente = "EXISTS (SELECT 1 FROM linha_extrato WHERE id = ?9 AND status = 'A_CLASSIFICAR')";
   const stmts: D1PreparedStatement[] = plano.map((l) =>
     db
@@ -112,6 +130,22 @@ function statementsClassificacao(
       .bind(l.conta, l.data, l.tipo, l.categoria, l.valor, l.descricao, usuarioId, l.unidadeId, linha.id),
   );
 
+  for (const p of pagamentos) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO reembolso_pagamento (reembolso_id, lancamento_id, valor_centavos)
+           SELECT ?1, l.id, ?2 FROM lancamento l
+           WHERE l.linha_extrato_id = ?3 AND l.conta_id = 1 AND l.estorno_de_id IS NULL
+             AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
+             AND NOT EXISTS (SELECT 1 FROM reembolso_pagamento rp WHERE rp.lancamento_id = l.id AND rp.reembolso_id = ?1)
+           ORDER BY l.id DESC LIMIT 1`,
+        )
+        .bind(p.reembolsoId, p.valor, linha.id),
+    );
+  }
+  if (c.tipo === "REEMBOLSO") stmts.push(recalcularReembolsos(db, c.unidadeId));
+
   stmts.push(
     c.tipo === "IGNORAR"
       ? db
@@ -122,7 +156,7 @@ function statementsClassificacao(
       usuarioId,
       acao: c.tipo === "IGNORAR" ? "IGNORAR" : "CLASSIFICAR",
       entidade: "linha_extrato",
-      depois: { linha: linha.id, classificacao: c, lancamentos: plano },
+      depois: { linha: linha.id, classificacao: c, lancamentos: plano, ...(pagamentos.length ? { reembolsos: pagamentos } : {}) },
     }),
   );
 
@@ -172,7 +206,9 @@ export async function classificarLinha(
   if (!plano.ok) return plano;
 
   const ctx = await carregarContexto(db);
-  const { stmts, aprendeu } = statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, opcoes.aprenderPagador ?? true);
+  const st = statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, opcoes.aprenderPagador ?? true);
+  if ("erro" in st) return { ok: false, erro: st.erro };
+  const { stmts, aprendeu } = st;
 
   const comprovante = opcoes.comprovante;
   if (comprovante && c.tipo === "DESPESA") {
@@ -225,7 +261,9 @@ export async function confirmarSugestoes(
     const c = sugerir(linha, ctx)?.classificacao;
     const plano = c ? planejarClassificacao(linha, c, categorias) : undefined;
     if (!c || !plano?.ok) continue;
-    stmts.push(...statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, true).stmts);
+    const st = statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, true);
+    if ("erro" in st) continue;
+    stmts.push(...st.stmts);
     confirmadas++;
   }
   if (stmts.length) await db.batch(stmts);

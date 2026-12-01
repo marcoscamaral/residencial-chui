@@ -29,6 +29,22 @@ describe("baixa manual (RN03)", () => {
     expect(r).toMatchObject({ ok: true, sobra: 6 });
   });
 
+  it("abatimento: Pix de R$ 60,00 + reembolso completa o mês; saldo do reembolso segue", () => {
+    const reembolso: Fonte = { chave: "R5", data: "2026-01-10", disponivel: 18000 };
+    const r = planejarBaixa([mes("2026-03")], [reembolso, cred(1, "2026-03-05", 6000)]);
+    expect(r).toEqual({
+      ok: true,
+      sobra: 0,
+      quitacoes: [
+        { competencia: "2026-03", chave: "L1", valor: 6000 },
+        { competencia: "2026-03", chave: "R5", valor: 6000 },
+      ],
+    });
+    // reembolso maior que a contribuição: só abatimento, em dois meses
+    const r2 = planejarBaixa([mes("2026-04"), mes("2026-05")], [{ ...reembolso, disponivel: 30000 }]);
+    expect(r2).toMatchObject({ ok: true, sobra: 0, quitacoes: [{ chave: "R5", valor: 12000 }, { chave: "R5", valor: 12000 }] });
+  });
+
   it("recusa crédito que não cobre, crédito sobrando sem uso e mês já quitado", () => {
     expect(planejarBaixa([mes("2026-01"), mes("2026-02")], [cred(1, "2026-02-01", 12000)])).toMatchObject({ ok: false, erro: expect.stringMatching(/faltam R\$ 120,00/) });
     expect(planejarBaixa([mes("2026-01")], [cred(1, "2026-01-01", 12000), cred(2, "2026-01-02", 12000)])).toMatchObject({ ok: false, erro: expect.stringMatching(/não seria usado/) });

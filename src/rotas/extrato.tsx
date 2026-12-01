@@ -5,7 +5,7 @@ import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { ordenarPorPeriodo } from "../domain/importacao";
 import type { ExtratoOfx } from "../domain/ofx";
-import { CATEGORIA_CONTRIBUICAO, CATEGORIAS_SPRINT_3, validarComprovante, type Classificacao } from "../domain/classificacao";
+import { CATEGORIA_CONTRIBUICAO, CATEGORIAS_ESPECIAIS, validarComprovante, type Classificacao } from "../domain/classificacao";
 import { listarCategorias } from "../dados/categorias";
 import {
   carregarContexto,
@@ -144,7 +144,13 @@ function textoSugestao(s: Sugestao): string {
   const c = s.classificacao;
   if (!c) return s.motivo;
   const o =
-    c.tipo === "CONTRIBUICAO" ? `Contribuição · Casa ${c.unidadeId}` : c.tipo === "IGNORAR" ? "Ignorar" : `${c.categoria} · “${c.descricao}”`;
+    c.tipo === "CONTRIBUICAO"
+      ? `Contribuição · Casa ${c.unidadeId}`
+      : c.tipo === "REEMBOLSO"
+        ? `Pagamento de reembolso · Casa ${c.unidadeId}`
+        : c.tipo === "IGNORAR"
+          ? "Ignorar"
+          : `${c.categoria} · “${c.descricao}”`;
   return `${o} (${s.motivo})`;
 }
 
@@ -157,6 +163,13 @@ function CamposSugestao(props: { c: Classificacao }) {
         <input type="hidden" name="tipo" value="CONTRIBUICAO" />
         <input type="hidden" name="unidade" value={String(c.unidadeId)} />
         <input type="hidden" name="aprender_pagador" value="1" />
+      </>
+    );
+  if (c.tipo === "REEMBOLSO")
+    return (
+      <>
+        <input type="hidden" name="tipo" value="REEMBOLSO" />
+        <input type="hidden" name="unidade" value={String(c.unidadeId)} />
       </>
     );
   if (c.tipo === "IGNORAR") return <input type="hidden" name="tipo" value="IGNORAR" />;
@@ -255,11 +268,14 @@ extrato.get("/classificar/:id", async (c) => {
   const linha = Number.isInteger(id) ? await obterLinha(c.env.DB, id) : null;
   if (!linha) return c.notFound();
   const categorias = (await listarCategorias(c.env.DB)).filter(
-    (k) => k.nome !== CATEGORIA_CONTRIBUICAO && !CATEGORIAS_SPRINT_3.has(k.nome),
+    (k) => k.nome !== CATEGORIA_CONTRIBUICAO && !CATEGORIAS_ESPECIAIS.has(k.nome),
   );
   const credito = linha.valor > 0;
   const opcoes = (tipo: string) => categorias.filter((k) => k.tipo === tipo);
-  const sugestao = linha.status === "A_CLASSIFICAR" ? sugestaoPara(linha, await carregarContexto(c.env.DB)) : undefined;
+  const ctx = await carregarContexto(c.env.DB);
+  const sugestao = linha.status === "A_CLASSIFICAR" ? sugestaoPara(linha, ctx) : undefined;
+  const saldoPorCasa = new Map<number, number>();
+  for (const r of ctx.reembolsosAbertos ?? []) saldoPorCasa.set(r.unidadeId, (saldoPorCasa.get(r.unidadeId) ?? 0) + r.saldo);
 
   return c.html(
     <Layout titulo="Classificar linha" aba="lancamentos">
@@ -348,6 +364,35 @@ extrato.get("/classificar/:id", async (c) => {
             </form>
           </details>
 
+          {!credito && (
+            <details class="cartao">
+              <summary><h2 style="display:inline">Pagamento de reembolso a morador</h2></summary>
+              {saldoPorCasa.size === 0 ? (
+                <span class="sub">
+                  Nenhum reembolso em aberto. Registre antes a despesa paga pelo morador em{" "}
+                  <a class="acao" href="/sindico/reembolsos">Reembolsos</a>.
+                </span>
+              ) : (
+                <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+                  <input type="hidden" name="tipo" value="REEMBOLSO" />
+                  <label>
+                    Casa
+                    <select name="unidade" required>
+                      <option value="">Escolha…</option>
+                      {[...saldoPorCasa].sort((a, b) => a[0] - b[0]).map(([casa, saldo]) => (
+                        <option value={String(casa)}>
+                          Casa {casa} · a reembolsar {formatarBRL(saldo)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span class="pequeno">Abate os reembolsos em aberto da casa, do mais antigo para o mais novo.</span>
+                  <button class="botao" type="submit">Confirmar</button>
+                </form>
+              )}
+            </details>
+          )}
+
           <details class="cartao">
             <summary><h2 style="display:inline">Movimentação entre contas</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
@@ -393,7 +438,7 @@ extrato.post("/classificar/:id", async (c) => {
   const form = await c.req.parseBody();
   const tipo = String(form.tipo ?? "");
   let classificacao: Classificacao;
-  if (tipo === "CONTRIBUICAO") classificacao = { tipo, unidadeId: Number(form.unidade) };
+  if (tipo === "CONTRIBUICAO" || tipo === "REEMBOLSO") classificacao = { tipo, unidadeId: Number(form.unidade) };
   else if (tipo === "IGNORAR") classificacao = { tipo, motivo: String(form.motivo ?? "") };
   else if (tipo === "RECEITA" || tipo === "DESPESA" || tipo === "MOVIMENTACAO")
     classificacao = { tipo, categoria: String(form.categoria ?? ""), descricao: String(form.descricao ?? "") };

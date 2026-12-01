@@ -6,6 +6,7 @@ import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/cal
 import { lerUnidade } from "../domain/cadastro";
 import { mesVizinho } from "../domain/lancamentos";
 import { garantirContribuicoes } from "../dados/contribuicoes";
+import { reembolsosAbertos } from "../dados/reembolsos";
 import {
   baixasDaCasa,
   confirmarAutomatica,
@@ -43,6 +44,7 @@ cobrancas.get("/", async (c) => {
     <Layout titulo="Cobranças" aba="cobrancas">
       <header class="topo">
         <h1>Cobranças</h1>
+        <a class="botao secundario" href="/sindico/reembolsos">Reembolsos</a>
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 
@@ -102,10 +104,11 @@ cobrancas.get("/casa/:id", async (c) => {
   const id = lerUnidade(c.req.param("id"));
   if (!id) return c.notFound();
   await garantirContribuicoes(c.env.DB, competenciaAtual());
-  const [meses, creditos, baixas] = await Promise.all([
+  const [meses, creditos, baixas, aReembolsar] = await Promise.all([
     mesesDaCasa(c.env.DB, id),
     creditosSemBaixa(c.env.DB, id),
     baixasDaCasa(c.env.DB, id),
+    reembolsosAbertos(c.env.DB, id),
   ]);
   const abertos = meses.filter((m) => m.status === "EM_ABERTO");
   const futuros = meses.filter((m) => m.status === "FUTURO");
@@ -142,6 +145,26 @@ cobrancas.get("/casa/:id", async (c) => {
           ))}
         </section>
 
+        {aReembolsar.length > 0 && (
+          <section class="cartao">
+            <div class="cab">
+              <h2>Abater reembolso</h2>
+              <span class="sub">{formatarBRL(aReembolsar.reduce((s, r) => s + r.saldo, 0))} a reembolsar</span>
+            </div>
+            <span class="pequeno">
+              Para quando o morador transferiu a contribuição já descontando o que o condomínio deve a ele. O reembolso completa o
+              mês depois dos créditos; o saldo dele segue para os próximos meses.
+            </span>
+            {aReembolsar.map((r) => (
+              <label class="linha" style="flex-direction:row;font-weight:400">
+                <input type="checkbox" name="reembolsos" value={String(r.id)} style="width:20px;height:20px;flex:none" />
+                <span style="flex:1">Reembolso de {formatarData(r.data)}</span>
+                <span class="valor">{formatarBRL(r.saldo)}</span>
+              </label>
+            ))}
+          </section>
+        )}
+
         <section class="cartao">
           <div class="cab">
             <h2>Meses a quitar</h2>
@@ -168,7 +191,7 @@ cobrancas.get("/casa/:id", async (c) => {
             </details>
           )}
         </section>
-        {creditos.length > 0 && (
+        {(creditos.length > 0 || aReembolsar.length > 0) && (
           <>
             <span class="pequeno">
               Os meses escolhidos ficam quitados por inteiro, na ordem do mais antigo. Se o crédito passar do valor, a sobra fica
@@ -209,11 +232,17 @@ cobrancas.post("/casa/:id/baixa", async (c) => {
   const r = await registrarBaixa(
     c.env.DB,
     id,
-    { creditos: lista(form.creditos).map(Number).filter(Number.isInteger), meses: lista(form.meses) },
+    {
+      creditos: lista(form.creditos).map(Number).filter(Number.isInteger),
+      reembolsos: lista(form.reembolsos).map(Number).filter(Number.isInteger),
+      meses: lista(form.meses),
+    },
     c.get("usuario")!.id,
   );
   const msg = r.ok
-    ? `Baixa de ${r.meses} ${r.meses === 1 ? "mês" : "meses"}${r.sobra ? `; ${formatarBRL(r.sobra)} ficou como crédito da casa` : ""}.`
+    ? `Baixa de ${r.meses} ${r.meses === 1 ? "mês" : "meses"}${r.compensado ? `, ${formatarBRL(r.compensado)} abatido do reembolso` : ""}${
+        r.sobra ? `; ${formatarBRL(r.sobra)} ficou como crédito da casa` : ""
+      }.`
     : r.erro;
   return c.redirect(`/sindico/cobrancas/casa/${id}?${r.ok ? "ok" : "erro"}=${encodeURIComponent(msg)}`, 303);
 });
