@@ -6,6 +6,7 @@ import { resumoPainel } from "../dados/painel";
 import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { formatarBRL } from "../domain/dinheiro";
 import { casas } from "./casas";
+import { extrato } from "./extrato";
 
 /** Rotas do síndico: tudo em /sindico/*, bloqueado para morador. */
 export const sindico = new Hono<Ambiente>();
@@ -114,6 +115,8 @@ sindico.get("/", async (c) => {
         )}
       </section>
 
+      <a class="botao largo" href="/sindico/extrato/importar">Importar extrato</a>
+
       <section class="cartao">
         <h2>Cadastros</h2>
         <a class="botao secundario" href="/sindico/casas">Casas, moradores e pagadores</a>
@@ -123,6 +126,7 @@ sindico.get("/", async (c) => {
 });
 
 sindico.route("/casas", casas);
+sindico.route("/extrato", extrato);
 
 /** Telas das próximas sprints. */
 const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
