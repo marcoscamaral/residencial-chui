@@ -17,6 +17,8 @@ const FILTROS = [
   { id: "movimentacoes", nome: "Movimentações" },
 ] as const;
 
+const resumoValor = (v: number) => (v < 0 ? "saída" : "entrada");
+
 function passaFiltro(l: LancamentoTela, f: string) {
   if (f === "receitas") return l.tipo === "RECEITA";
   if (f === "despesas") return l.tipo === "DESPESA";
@@ -115,7 +117,12 @@ lancamentos.get("/", async (c) => {
           .map((l) => (
             <a class="item linha" href={`/sindico/lancamentos/${l.id}`}>
               <div>
-                <span class="titulo" style={l.estornado ? "text-decoration:line-through;opacity:.6" : ""}>{l.descricao}</span>
+                <span
+                  class={`titulo${l.categoria === "A classificar" && !l.estornado ? " atencao" : ""}`}
+                  style={l.estornado ? "text-decoration:line-through;opacity:.6" : ""}
+                >
+                  {l.categoria === "A classificar" && !l.estornado ? `A classificar · ${resumoValor(l.valor)}` : l.descricao}
+                </span>
                 <span class="pequeno">
                   {formatarData(l.data, true)} · {l.categoria}
                   {l.conta !== 1 ? ` · ${l.contaNome}` : ""}
@@ -141,7 +148,10 @@ lancamentos.get("/:id", async (c) => {
   const dados = Number.isInteger(id) ? await obterLancamento(c.env.DB, id) : undefined;
   if (!dados) return c.notFound();
   const l = dados.lancamento;
-  const podeEstornar = l.estornoDeId === null && !l.estornado && l.origem !== "SISTEMA";
+  const ativo = l.estornoDeId === null && !l.estornado;
+  // Do extrato: corrige-se reclassificando (o movimento continua no caixa). Manual: estorno.
+  const podeReclassificar = ativo && l.linhaExtratoId !== null;
+  const podeEstornar = ativo && l.linhaExtratoId === null && l.origem !== "SISTEMA";
   const contrapartidas = dados.mesmaLinha.filter((x) => x.id !== l.id && !x.estornado);
 
   return c.html(
@@ -178,6 +188,12 @@ lancamentos.get("/:id", async (c) => {
         {l.estornoDeId && <a class="acao" href={`/sindico/lancamentos/${l.estornoDeId}`}>Ver lançamento original</a>}
       </section>
 
+      {podeReclassificar && (
+        <a class="botao largo" href={`/sindico/extrato/classificar/${l.linhaExtratoId}`}>
+          {l.categoria === "A classificar" ? "Classificar" : "Reclassificar"}
+        </a>
+      )}
+
       {podeEstornar && (
         <details class="cartao">
           <summary><h2 style="display:inline">Estornar</h2></summary>
@@ -185,7 +201,7 @@ lancamentos.get("/:id", async (c) => {
             <span class="sub">
               Cria o lançamento inverso
               {contrapartidas.length ? ` (e estorna a contrapartida na conta ${contrapartidas.map((x) => x.contaNome).join(", ")})` : ""}
-              {l.linhaExtratoId ? ". A linha do extrato volta para a fila, para ser classificada de novo." : "."}
+.
             </span>
             <label>
               Motivo

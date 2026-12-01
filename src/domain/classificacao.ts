@@ -7,6 +7,8 @@ export const CONTA = { CORRENTE: 1, APLICACAO: 2, CARTAO: 3, REEMBOLSOS: 4 } as 
 export type TipoLancamento = "RECEITA" | "DESPESA" | "MOVIMENTACAO";
 
 export const CATEGORIA_CONTRIBUICAO = "Contribuição mensal";
+/** Lançamento provisório: a linha do extrato já está no caixa, mas falta o síndico classificar. */
+export const CATEGORIA_A_CLASSIFICAR = "A classificar";
 
 /** Movimentações entre contas: a linha do extrato sai da Corrente e entra na conta de destino. */
 export const CONTRAPARTIDA: Readonly<Record<string, number>> = {
@@ -17,13 +19,17 @@ export const CONTRAPARTIDA: Readonly<Record<string, number>> = {
 export const CATEGORIA_REEMBOLSO = "Reembolso a morador";
 
 /** Têm fluxo próprio (pagamento de reembolso, baixa com abatimento); não aparecem como movimentação comum. */
-export const CATEGORIAS_ESPECIAIS = new Set([CATEGORIA_REEMBOLSO, "Compensação de reembolso na contribuição"]);
+export const CATEGORIAS_ESPECIAIS = new Set([
+  CATEGORIA_REEMBOLSO,
+  "Compensação de reembolso na contribuição",
+  CATEGORIA_A_CLASSIFICAR,
+]);
 
 export type Classificacao =
   | { tipo: "CONTRIBUICAO"; unidadeId: number }
   | { tipo: "REEMBOLSO"; unidadeId: number }
   | { tipo: TipoLancamento; categoria: string; descricao: string }
-  | { tipo: "IGNORAR"; motivo: string };
+  | { tipo: "A_CLASSIFICAR" };
 
 export interface LinhaParaClassificar {
   data: string;
@@ -46,7 +52,8 @@ export interface LancamentoPlanejado {
 }
 
 /**
- * Transforma a classificação do síndico nos lançamentos a gravar.
+ * Transforma a classificação nos lançamentos a gravar. Toda linha do extrato gera ao menos um lançamento
+ * na conta corrente com o valor da linha (nada fica de fora do caixa).
  * A descrição pública é o que o morador vai ler: nunca é copiada do MEMO do extrato.
  */
 export function planejarClassificacao(
@@ -54,10 +61,22 @@ export function planejarClassificacao(
   c: Classificacao,
   categorias: CategoriaRef[],
 ): Resultado<LancamentoPlanejado[]> {
-  if (c.tipo === "IGNORAR") {
-    const motivo = c.motivo.trim();
-    if (motivo.length < 3) return { ok: false, erro: "Informe o motivo para ignorar a linha." };
-    return { ok: true, valor: [] };
+  // Todo movimento entra no caixa: o que ainda não foi classificado vira lançamento provisório.
+  if (c.tipo === "A_CLASSIFICAR") {
+    return {
+      ok: true,
+      valor: [
+        {
+          conta: CONTA.CORRENTE,
+          data: linha.data,
+          tipo: "MOVIMENTACAO",
+          categoria: CATEGORIA_A_CLASSIFICAR,
+          valor: linha.valor,
+          descricao: CATEGORIA_A_CLASSIFICAR,
+          unidadeId: null,
+        },
+      ],
+    };
   }
 
   if (c.tipo === "CONTRIBUICAO") {

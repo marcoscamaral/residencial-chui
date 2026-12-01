@@ -11,6 +11,7 @@ import {
   carregarContexto,
   classificarLinha,
   confirmarSugestoes,
+  lancamentosDaLinha,
   listarPendentes,
   obterLinha,
   proximaPendente,
@@ -116,7 +117,9 @@ extrato.post("/importar", async (c) => {
               <span class="sub">
                 {r.plano.novas.length} {r.plano.novas.length === 1 ? "linha nova" : "linhas novas"}
                 {r.plano.repetidas ? ` · ${r.plano.repetidas} já importadas` : ""}
-                {r.plano.estornos.size ? ` · ${r.plano.estornos.size} de estorno do banco (classificadas)` : ""}
+                {r.automaticas ? ` · ${r.automaticas} classificadas automaticamente` : ""}
+                {r.aClassificar ? ` · ${r.aClassificar} a classificar` : ""}
+                {r.plano.estornos.size ? ` · ${r.plano.estornos.size} de estorno do banco` : ""}
                 {r.plano.rendimento ? ` · rendimento ${formatarBRL(r.plano.rendimento)} lançado` : ""}
               </span>
             </section>
@@ -148,8 +151,8 @@ function textoSugestao(s: Sugestao): string {
       ? `Contribuição · Casa ${c.unidadeId}`
       : c.tipo === "REEMBOLSO"
         ? `Pagamento de reembolso · Casa ${c.unidadeId}`
-        : c.tipo === "IGNORAR"
-          ? "Ignorar"
+        : c.tipo === "A_CLASSIFICAR"
+          ? "A classificar"
           : `${c.categoria} · “${c.descricao}”`;
   return `${o} (${s.motivo})`;
 }
@@ -172,7 +175,7 @@ function CamposSugestao(props: { c: Classificacao }) {
         <input type="hidden" name="unidade" value={String(c.unidadeId)} />
       </>
     );
-  if (c.tipo === "IGNORAR") return <input type="hidden" name="tipo" value="IGNORAR" />;
+  if (c.tipo === "A_CLASSIFICAR") return <input type="hidden" name="tipo" value="A_CLASSIFICAR" />;
   return (
     <>
       <input type="hidden" name="tipo" value={c.tipo} />
@@ -272,15 +275,16 @@ extrato.get("/classificar/:id", async (c) => {
   );
   const credito = linha.valor > 0;
   const opcoes = (tipo: string) => categorias.filter((k) => k.tipo === tipo);
-  const ctx = await carregarContexto(c.env.DB);
-  const sugestao = linha.status === "A_CLASSIFICAR" ? sugestaoPara(linha, ctx) : undefined;
+  const [ctx, atuais] = await Promise.all([carregarContexto(c.env.DB), lancamentosDaLinha(c.env.DB, linha.id)]);
+  const pendente = linha.status !== "CLASSIFICADA";
+  const sugestao = pendente ? sugestaoPara(linha, ctx) : undefined;
   const saldoPorCasa = new Map<number, number>();
   for (const r of ctx.reembolsosAbertos ?? []) saldoPorCasa.set(r.unidadeId, (saldoPorCasa.get(r.unidadeId) ?? 0) + r.saldo);
 
   return c.html(
     <Layout titulo="Classificar linha" aba="lancamentos">
       <a class="voltar" href="/sindico/extrato/classificar">‹ Fila</a>
-      <h1>Classificar</h1>
+      <h1>{linha.status === "CLASSIFICADA" ? "Reclassificar" : "Classificar"}</h1>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 
       <section class="cartao">
@@ -292,8 +296,15 @@ extrato.get("/classificar/:id", async (c) => {
           <Valor valor={linha.valor} />
         </div>
         <div class="aviso info" style="word-break:break-word">{linha.memo || "(sem descrição)"}</div>
-        {linha.status !== "A_CLASSIFICAR" && (
-          <div class="aviso ok">Linha já {linha.status === "IGNORADA" ? "ignorada" : "classificada"}.</div>
+        {!pendente && (
+          <div class="aviso ok">
+            Classificada como:{" "}
+            {atuais
+              .filter((l) => l.conta === "Corrente")
+              .map((l) => `${l.categoria} · “${l.descricao}”${l.unidadeId ? ` · Casa ${l.unidadeId}` : ""}`)
+              .join("; ")}
+            . Para mudar, escolha abaixo: a classificação anterior é estornada e a nova entra no lugar.
+          </div>
         )}
       </section>
 
@@ -303,6 +314,7 @@ extrato.get("/classificar/:id", async (c) => {
           <span class={sugestao.classificacao ? "sub" : "sub atencao"}>{textoSugestao(sugestao)}</span>
           {sugestao.classificacao && (
             <form method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+              <input type="hidden" name="versao" value={linha.versao ?? ""} />
               <CamposSugestao c={sugestao.classificacao} />
               <button class="botao largo" type="submit">Confirmar sugestão</button>
             </form>
@@ -310,12 +322,20 @@ extrato.get("/classificar/:id", async (c) => {
         </section>
       )}
 
-      {linha.status === "A_CLASSIFICAR" && (
+      {(
         <>
+          {!pendente && (
+            <form method="post" action={`/sindico/extrato/classificar/${linha.id}`} class="nao-imprimir">
+              <input type="hidden" name="versao" value={linha.versao ?? ""} />
+              <input type="hidden" name="tipo" value="A_CLASSIFICAR" />
+              <button class="botao secundario" type="submit">Voltar para “A classificar”</button>
+            </form>
+          )}
           {credito && (
             <details class="cartao" open={!sugestao?.classificacao}>
               <summary><h2 style="display:inline">Contribuição de uma casa</h2></summary>
               <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+                <input type="hidden" name="versao" value={linha.versao ?? ""} />
                 <input type="hidden" name="tipo" value="CONTRIBUICAO" />
                 <label>
                   Casa
@@ -339,6 +359,7 @@ extrato.get("/classificar/:id", async (c) => {
           <details class="cartao" open={!credito && !sugestao?.classificacao}>
             <summary><h2 style="display:inline">{credito ? "Outra receita" : "Despesa"}</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`} enctype="multipart/form-data">
+                <input type="hidden" name="versao" value={linha.versao ?? ""} />
               <input type="hidden" name="tipo" value={credito ? "RECEITA" : "DESPESA"} />
               <label>
                 Categoria
@@ -374,6 +395,7 @@ extrato.get("/classificar/:id", async (c) => {
                 </span>
               ) : (
                 <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+                <input type="hidden" name="versao" value={linha.versao ?? ""} />
                   <input type="hidden" name="tipo" value="REEMBOLSO" />
                   <label>
                     Casa
@@ -396,6 +418,7 @@ extrato.get("/classificar/:id", async (c) => {
           <details class="cartao">
             <summary><h2 style="display:inline">Movimentação entre contas</h2></summary>
             <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
+                <input type="hidden" name="versao" value={linha.versao ?? ""} />
               <input type="hidden" name="tipo" value="MOVIMENTACAO" />
               <label>
                 Tipo
@@ -414,18 +437,7 @@ extrato.get("/classificar/:id", async (c) => {
             </form>
           </details>
 
-          <details class="cartao">
-            <summary><h2 style="display:inline">Ignorar esta linha</h2></summary>
-            <form class="campos" method="post" action={`/sindico/extrato/classificar/${linha.id}`}>
-              <input type="hidden" name="tipo" value="IGNORAR" />
-              <label>
-                Motivo
-                <input type="text" name="motivo" required minlength={3} maxlength={200} />
-              </label>
-              <span class="pequeno">Linha ignorada não entra no caixa e vai aparecer como diferença na conciliação.</span>
-              <button class="botao secundario" type="submit">Ignorar</button>
-            </form>
-          </details>
+
         </>
       )}
     </Layout>,
@@ -439,7 +451,7 @@ extrato.post("/classificar/:id", async (c) => {
   const tipo = String(form.tipo ?? "");
   let classificacao: Classificacao;
   if (tipo === "CONTRIBUICAO" || tipo === "REEMBOLSO") classificacao = { tipo, unidadeId: Number(form.unidade) };
-  else if (tipo === "IGNORAR") classificacao = { tipo, motivo: String(form.motivo ?? "") };
+  else if (tipo === "A_CLASSIFICAR") classificacao = { tipo };
   else if (tipo === "RECEITA" || tipo === "DESPESA" || tipo === "MOVIMENTACAO")
     classificacao = { tipo, categoria: String(form.categoria ?? ""), descricao: String(form.descricao ?? "") };
   else return c.redirect(`/sindico/extrato/classificar/${id}?erro=${encodeURIComponent("Opção inválida.")}`, 303);
@@ -453,6 +465,7 @@ extrato.post("/classificar/:id", async (c) => {
   }
 
   const r = await classificarLinha(c.env, id, classificacao, c.get("usuario")!.id, {
+    versao: typeof form.versao === "string" ? form.versao : null,
     comprovante,
     aprenderPagador: form.aprender_pagador === "1",
   });
@@ -460,6 +473,6 @@ extrato.post("/classificar/:id", async (c) => {
 
   const linha = (await obterLinha(c.env.DB, id))!;
   const proxima = await proximaPendente(c.env.DB, linha);
-  const ok = encodeURIComponent(`${tipo === "IGNORAR" ? "Linha ignorada." : "Linha classificada."}${r.aprendeu ? ` ${r.aprendeu}` : ""}`);
+  const ok = encodeURIComponent(`${tipo === "A_CLASSIFICAR" ? "Linha voltou para a fila." : "Linha classificada."}${r.aprendeu ? ` ${r.aprendeu}` : ""}`);
   return c.redirect(proxima ? `/sindico/extrato/classificar/${proxima}?ok=${ok}` : `/sindico/extrato/classificar?ok=${ok}`, 303);
 });

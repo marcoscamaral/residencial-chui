@@ -53,6 +53,9 @@ export async function estornar(
   if (motivo.trim().length < 3) return { ok: false, erro: "Informe o motivo do estorno." };
   const dados = await obterLancamento(db, id);
   if (!dados) return { ok: false, erro: "Lançamento não encontrado." };
+  if (dados.lancamento.linhaExtratoId !== null) {
+    return { ok: false, erro: "Lançamento do extrato não se estorna: use Reclassificar (o movimento continua no caixa)." };
+  }
   const fechadas = await db.prepare("SELECT ano_mes FROM competencia WHERE status = 'FECHADA'").all<{ ano_mes: string }>();
   const fechada = new Set(fechadas.results.map((r) => r.ano_mes));
 
