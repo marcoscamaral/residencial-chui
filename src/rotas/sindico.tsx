@@ -9,6 +9,7 @@ import { casas } from "./casas";
 import { extrato } from "./extrato";
 import { lancamentos } from "./lancamentos";
 import { contribuicoes } from "./contribuicoes";
+import { cobrancas } from "./cobrancas";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
@@ -160,6 +161,7 @@ sindico.route("/casas", casas);
 sindico.route("/extrato", extrato);
 sindico.route("/lancamentos", lancamentos);
 sindico.route("/contribuicoes", contribuicoes);
+sindico.route("/cobrancas", cobrancas);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {
@@ -179,7 +181,6 @@ sindico.get("/comprovantes/:lancamento", async (c) => {
 
 /** Telas das próximas sprints. */
 const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
-  { rota: "/cobrancas", aba: "cobrancas", titulo: "Cobranças", quando: "Sprint 3 (contribuições e baixa)" },
   { rota: "/fechamento", aba: "fechamento", titulo: "Fechamento", quando: "Sprint 4 (fechamento mensal e semestral)" },
 ];
 for (const t of EM_CONSTRUCAO) {
