@@ -1,0 +1,89 @@
+import type { Centavos } from "./dinheiro";
+import type { Competencia } from "./calendario";
+import { formatarBRL } from "./dinheiro";
+import { mesVizinho } from "./lancamentos";
+
+/** Último dia do mês: "2026-02" → "2026-02-28". */
+export function ultimoDiaDoMes(c: Competencia): string {
+  const [a, m] = c.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+}
+
+export interface EntradaChecklist {
+  competencia: Competencia;
+  /** null quando é o primeiro mês do sistema */
+  anteriorFechado: boolean | null;
+  pendentes: number;
+  semComprovante: number;
+  extrato: { periodoFim: string; saldoExtrato: Centavos; saldoCalculado: Centavos } | null;
+}
+
+export interface ItemChecklist {
+  ok: boolean;
+  texto: string;
+  /** link para resolver */
+  acao?: { texto: string; href: string };
+}
+
+/** RN09: condições para fechar o mês. Contribuições em aberto não bloqueiam. */
+export function checklistFechamento(e: EntradaChecklist): { itens: ItemChecklist[]; pode: boolean } {
+  const c = e.competencia;
+  const itens: ItemChecklist[] = [];
+  if (e.anteriorFechado !== null) {
+    itens.push(
+      e.anteriorFechado
+        ? { ok: true, texto: "Mês anterior fechado" }
+        : { ok: false, texto: "Feche antes o mês anterior", acao: { texto: "Ver", href: `/sindico/fechamento?mes=${mesVizinho(c, -1)}` } },
+    );
+  }
+  if (!e.extrato) {
+    itens.push({ ok: false, texto: "Extrato do mês ainda não importado", acao: { texto: "Importar", href: "/sindico/extrato/importar" } });
+  } else if (e.extrato.periodoFim < ultimoDiaDoMes(c)) {
+    itens.push({
+      ok: false,
+      texto: `Extrato importado só até ${e.extrato.periodoFim.split("-").reverse().join("/")}: importe o mês completo`,
+      acao: { texto: "Importar", href: "/sindico/extrato/importar" },
+    });
+  } else {
+    const dif = e.extrato.saldoExtrato - e.extrato.saldoCalculado;
+    itens.push(
+      dif === 0
+        ? { ok: true, texto: `Saldo da conta corrente confere com o extrato (${formatarBRL(e.extrato.saldoExtrato)})` }
+        : { ok: false, texto: `Diferença de ${formatarBRL(dif)} entre o extrato e o sistema`, acao: { texto: "Conferir", href: `/sindico/lancamentos?mes=${c}` } },
+    );
+  }
+  itens.push(
+    e.pendentes === 0
+      ? { ok: true, texto: "Nenhuma linha a classificar" }
+      : { ok: false, texto: `${e.pendentes} ${e.pendentes === 1 ? "linha" : "linhas"} a classificar`, acao: { texto: "Classificar", href: "/sindico/extrato/classificar" } },
+  );
+  itens.push(
+    e.semComprovante === 0
+      ? { ok: true, texto: "Todas as despesas têm comprovante" }
+      : {
+          ok: false,
+          texto: `${e.semComprovante} ${e.semComprovante === 1 ? "despesa" : "despesas"} sem comprovante`,
+          acao: { texto: "Anexar", href: `/sindico/lancamentos/sem-comprovante?mes=${c}&voltar=${encodeURIComponent(`/sindico/fechamento?mes=${c}`)}` },
+        },
+  );
+  return { itens, pode: itens.every((i) => i.ok) };
+}
+
+/**
+ * Fundo de reserva: o rendimento da aplicação não vem no OFX. O síndico informa o saldo no fim do mês
+ * e o rendimento é a diferença, descontadas aplicações e resgates do mês.
+ */
+export function rendimentoDaAplicacao(p: { saldoAnterior: Centavos; movimentoDoMes: Centavos; saldoInformado: Centavos }): Centavos {
+  return p.saldoInformado - (p.saldoAnterior + p.movimentoDoMes);
+}
+
+/** Lê "10.523,45", "10523,45" ou "10523.45" em centavos. */
+export function lerValor(texto: string): Centavos | undefined {
+  const t = texto.trim().replace(/^R\$\s*/, "");
+  if (!t) return undefined;
+  const normal = /,\d{1,2}$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(/,/g, "");
+  if (!/^-?\d+(\.\d{1,2})?$/.test(normal)) return undefined;
+  const [i, f = ""] = normal.replace("-", "").split(".");
+  const v = Number(i) * 100 + Number(f.padEnd(2, "0"));
+  return normal.startsWith("-") ? -v : v;
+}

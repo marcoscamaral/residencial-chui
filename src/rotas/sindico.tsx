@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import type { Ambiente } from "../types";
-import { Layout, type AbaSindico } from "../web/layout";
+import { Layout } from "../web/layout";
 import { resumoPainel } from "../dados/painel";
 import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { formatarBRL } from "../domain/dinheiro";
@@ -13,6 +13,7 @@ import { cobrancas } from "./cobrancas";
 import { reembolsos } from "./reembolsos";
 import { pendenciasRotas } from "./pendencias";
 import { categorias as categoriasRotas } from "./categorias";
+import { fechamento } from "./fechamento";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
@@ -169,6 +170,7 @@ sindico.route("/cobrancas", cobrancas);
 sindico.route("/reembolsos", reembolsos);
 sindico.route("/pendencias", pendenciasRotas);
 sindico.route("/categorias", categoriasRotas);
+sindico.route("/fechamento", fechamento);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {
@@ -185,18 +187,3 @@ sindico.get("/comprovantes/:lancamento", async (c) => {
     },
   });
 });
-
-/** Telas das próximas sprints. */
-const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
-  { rota: "/fechamento", aba: "fechamento", titulo: "Fechamento", quando: "Sprint 4 (fechamento mensal e semestral)" },
-];
-for (const t of EM_CONSTRUCAO) {
-  sindico.get(t.rota, (c) =>
-    c.html(
-      <Layout titulo={t.titulo} aba={t.aba}>
-        <h1>{t.titulo}</h1>
-        <div class="aviso info">Tela em construção. Previsão: {t.quando}.</div>
-      </Layout>,
-    ),
-  );
-}
