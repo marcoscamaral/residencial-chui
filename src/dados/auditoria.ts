@@ -4,7 +4,7 @@
  */
 export function auditar(
   db: D1Database,
-  registro: { usuarioId: number; acao: string; entidade: string; antes?: unknown; depois?: unknown },
+  registro: { usuarioId: number | null; acao: string; entidade: string; antes?: unknown; depois?: unknown },
 ): D1PreparedStatement {
   return db
     .prepare("INSERT INTO auditoria (usuario_id, acao, entidade, antes, depois) VALUES (?1, ?2, ?3, ?4, ?5)")

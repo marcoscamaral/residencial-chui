@@ -7,6 +7,8 @@ import type { Classificacao } from "../src/domain/classificacao";
 import { conflitoPagador } from "../src/domain/cadastro";
 import {
   casaDoPagador,
+  chaveDoMemo,
+  classificacaoAutomatica,
   favorecido,
   pagadorAprendido,
   regraAprendida,
@@ -24,6 +26,36 @@ describe("favorecido", () => {
     expect(favorecido("Compra no débito - COOP DOM PEDRO I")).toEqual({ nome: "COOP DOM PEDRO I", documento: null });
     expect(favorecido("Débito em conta")).toBeUndefined();
     expect(favorecido("Transferência recebida pelo Pix - Fulano - •••.111.222-••")).toBeUndefined();
+  });
+});
+
+describe("aprendizado com classificação manual", () => {
+  it("movimento sem contraparte é lembrado pelo texto, sem números", () => {
+    const c = { tipo: "DESPESA" as const, categoria: "Tarifas bancárias e anuidade do cartão", descricao: "Tarifa bancária" };
+    const r = regraAprendida("Tarifa de manutenção 11/2026", c, "Tarifa bancária")!;
+    expect(r).toEqual({ nome: chaveDoMemo("Tarifa de manutenção"), documento: null, tipo: "DESPESA", categoria: c.categoria, descricao: "Tarifa bancária" });
+    const ctx = { ...vazio(), regras: [r] };
+    expect(sugerir({ memo: "Tarifa de manutenção 12/2026", valor: -1990, data: "2026-12-05" }, ctx)).toMatchObject({ classificacao: c });
+    expect(classificacaoAutomatica(sugerir({ memo: "Tarifa de manutenção 12/2026", valor: -1990, data: "2026-12-05" }, ctx))).toEqual(c);
+  });
+
+  it("Pix recebido de quem não é pagador de casa é lembrado pelo remetente", () => {
+    const memo = "Transferência recebida pelo Pix - EMPRESA X LTDA - 12.345.678/0001-90 - BANCO Y";
+    const c = { tipo: "RECEITA" as const, categoria: "Outras receitas", descricao: "Aluguel do salão" };
+    const r = regraAprendida(memo, c, "Aluguel do salão")!;
+    expect(r.nome).toBe("EMPRESA X LTDA");
+    expect(sugerir({ memo, valor: 30000, data: "2026-12-10" }, { ...vazio(), regras: [r] })?.classificacao).toEqual(c);
+  });
+
+  it("débito em conta não vira regra de texto (aprende pelo valor)", () => {
+    expect(regraAprendida("Débito em conta", { tipo: "DESPESA", categoria: "Água (áreas comuns)", descricao: "Água" }, "Água")).toBeUndefined();
+  });
+
+  it("só classifica sozinho o que não é 'confira'", () => {
+    expect(classificacaoAutomatica(undefined)).toBeUndefined();
+    expect(classificacaoAutomatica({ motivo: "aviso" })).toBeUndefined();
+    expect(classificacaoAutomatica({ classificacao: { tipo: "CONTRIBUICAO", unidadeId: 1 }, motivo: "x", conferir: true })).toBeUndefined();
+    expect(classificacaoAutomatica({ classificacao: { tipo: "CONTRIBUICAO", unidadeId: 1 }, motivo: "x" })).toEqual({ tipo: "CONTRIBUICAO", unidadeId: 1 });
   });
 });
 

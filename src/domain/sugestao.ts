@@ -12,7 +12,8 @@ import type { ReembolsoAberto } from "./reembolsos";
  * 3. Pix enviado a pagador cadastrado → pagamento de reembolso da casa (se houver reembolso em aberto que cubra).
  * 4. Regra aprendida pelo favorecido (nome primeiro; documento com outro nome só como "confira").
  * 5. Concessionárias conhecidas (SABESP → Água; ENEL/Eletropaulo → Energia).
- * 6. "Débito em conta" (sem favorecido): mesmo valor já classificado; senão, início do mês → Água,
+ * 6. Movimento sem contraparte (ex.: tarifa) já classificado antes: pelo texto do extrato, sem números.
+ * 7. "Débito em conta" (sem favorecido): mesmo valor já classificado; senão, início do mês → Água,
  *    fim → Energia, como "confira".
  * Sugestão "confira" aparece para o síndico, mas não vem marcada na confirmação em lote.
  */
@@ -76,6 +77,18 @@ export function favorecido(memo: string): { nome: string; documento: string | nu
   return nome ? { nome, documento: null } : undefined;
 }
 
+/** Quem está do outro lado do movimento: favorecido (saídas) ou remetente de Pix recebido. */
+export function contraparte(memo: string): { nome: string; documento: string | null } | undefined {
+  const pix = lerPix(memo);
+  if (pix?.direcao === "recebido") return pix.nome ? { nome: pix.nome, documento: pix.documento ?? null } : undefined;
+  return favorecido(memo);
+}
+
+/** Chave para lembrar movimentos sem contraparte (ex.: "Tarifa de manutenção"): o texto sem números. */
+export function chaveDoMemo(memo: string): string {
+  return `MEMO ${normalizarNome(memo.replace(/[\d.,/:-]+/g, " "))}`;
+}
+
 /** Casa do pagador: documento primeiro (o nome muda entre bancos), depois nome. Ambíguo = sem casa. */
 export function casaDoPagador(nome: string, documento: string | null, pagadores: PagadorRef[]): number | undefined {
   const unica = (lista: PagadorRef[]) => {
@@ -125,7 +138,8 @@ export function sugerir(linha: LinhaSugestao, ctx: ContextoSugestao): Sugestao |
     if (casa !== undefined) {
       return { classificacao: { tipo: "CONTRIBUICAO", unidadeId: casa }, motivo: `pagador cadastrado na Casa ${casa}` };
     }
-    return undefined;
+    // remetente que não é pagador de casa: regra aprendida (ex.: outra receita)
+    return pix.nome ? porRegra({ nome: pix.nome, documento: pix.documento ?? null }, linha.valor, ctx.regras) : undefined;
   }
 
   // 2. Padrões fixos
@@ -179,7 +193,13 @@ export function sugerir(linha: LinhaSugestao, ctx: ContextoSugestao): Sugestao |
     return undefined;
   }
 
-  // 6. Débito em conta
+  // 6. Movimento sem contraparte já classificado antes (pelo texto do extrato)
+  if (memo !== MEMO_DEBITO_EM_CONTA) {
+    const r = porRegra({ nome: chaveDoMemo(memo), documento: null }, linha.valor, ctx.regras);
+    if (r) return { ...r, motivo: "mesmo tipo de movimento classificado antes" };
+  }
+
+  // 7. Débito em conta
   if (memo === MEMO_DEBITO_EM_CONTA && linha.valor < 0) {
     const igual = [...ctx.debitosEmConta].reverse().find((d) => d.valor === linha.valor);
     if (igual) {
@@ -197,11 +217,22 @@ export function sugerir(linha: LinhaSugestao, ctx: ContextoSugestao): Sugestao |
 }
 
 /** Regra a aprender quando o síndico classifica uma linha (só para favorecidos identificáveis). */
+/**
+ * Regra a aprender com a classificação manual, para a próxima importação:
+ * pela contraparte (favorecido ou remetente) ou, sem contraparte, pelo texto do extrato.
+ * "Débito em conta" aprende pelo valor (histórico), não por regra.
+ */
 export function regraAprendida(memo: string, c: Classificacao, descricaoGravada: string): Regra | undefined {
-  if (c.tipo === "CONTRIBUICAO" || c.tipo === "REEMBOLSO" || c.tipo === "IGNORAR") return undefined;
-  const f = favorecido(memo);
-  if (!f) return undefined;
-  return { nome: f.nome, documento: f.documento, tipo: c.tipo, categoria: c.categoria, descricao: descricaoGravada };
+  if (c.tipo === "CONTRIBUICAO" || c.tipo === "REEMBOLSO" || c.tipo === "A_CLASSIFICAR") return undefined;
+  const k = contraparte(memo);
+  if (k) return { nome: k.nome, documento: k.documento, tipo: c.tipo, categoria: c.categoria, descricao: descricaoGravada };
+  if (memo.trim() === MEMO_DEBITO_EM_CONTA) return undefined;
+  return { nome: chaveDoMemo(memo), documento: null, tipo: c.tipo, categoria: c.categoria, descricao: descricaoGravada };
+}
+
+/** Sugestão segura o bastante para classificar sozinho na importação. */
+export function classificacaoAutomatica(s: Sugestao | undefined): Classificacao | undefined {
+  return s?.classificacao && !s.conferir ? s.classificacao : undefined;
 }
 
 /** Pagador a cadastrar quando o síndico classifica um Pix recebido como contribuição. */

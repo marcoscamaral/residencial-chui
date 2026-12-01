@@ -81,9 +81,24 @@ describe("classificação de linha do extrato", () => {
     expect(planejarClassificacao(credito, { tipo: "REEMBOLSO", unidadeId: 8 }, categorias)).toMatchObject({ ok: false });
   });
 
-  it("ignorar exige motivo e não gera lançamento", () => {
-    expect(planejarClassificacao(debito, { tipo: "IGNORAR", motivo: " " }, categorias)).toMatchObject({ ok: false });
-    expect(planejarClassificacao(debito, { tipo: "IGNORAR", motivo: "Teste do banco" }, categorias)).toEqual({ ok: true, valor: [] });
+  it("a classificar: lançamento provisório na corrente com o valor da linha (nada fica fora do caixa)", () => {
+    expect(planejarClassificacao(debito, { tipo: "A_CLASSIFICAR" }, categorias)).toEqual({
+      ok: true,
+      valor: [{ conta: CONTA.CORRENTE, data: "2026-06-10", tipo: "MOVIMENTACAO", categoria: "A classificar", valor: -17500, descricao: "A classificar", unidadeId: null }],
+    });
+    expect(planejarClassificacao(debito, { tipo: "MOVIMENTACAO", categoria: "A classificar", descricao: "" }, [...categorias, { nome: "A classificar", tipo: "MOVIMENTACAO" }])).toMatchObject({ ok: false });
+  });
+
+  it("toda classificação gera ao menos um lançamento na corrente com o valor exato da linha", () => {
+    const opcoes = [
+      { tipo: "CONTRIBUICAO", unidadeId: 1 },
+      { tipo: "RECEITA", categoria: "Outras receitas", descricao: "" },
+      { tipo: "A_CLASSIFICAR" },
+    ] as const;
+    for (const o of opcoes) {
+      const r = planejarClassificacao(credito, o, categorias);
+      expect(r.ok && r.valor.filter((l) => l.conta === CONTA.CORRENTE).reduce((s, l) => s + l.valor, 0)).toBe(credito.valor);
+    }
   });
 
   it("comprovante: PDF ou imagem até 10 MB", () => {

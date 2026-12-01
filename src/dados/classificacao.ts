@@ -15,7 +15,9 @@ import {
   type Sugestao,
 } from "../domain/sugestao";
 import { alocarPagamento } from "../domain/reembolsos";
+import { hojeEmBrasilia } from "../domain/calendario";
 import { auditar } from "./auditoria";
+import { recalcularCasa, statementsDesfazer } from "./baixa";
 import { listarCategorias } from "./categorias";
 import { reembolsosAbertos, recalcularReembolsos } from "./reembolsos";
 
@@ -25,18 +27,19 @@ export interface LinhaExtrato {
   valor: number;
   memo: string;
   status: "A_CLASSIFICAR" | "CLASSIFICADA" | "IGNORADA";
+  versao: string | null;
 }
 
 export async function listarPendentes(db: D1Database, limite = 200): Promise<LinhaExtrato[]> {
   const r = await db
-    .prepare("SELECT id, data, valor, memo, status FROM linha_extrato WHERE status = 'A_CLASSIFICAR' ORDER BY data, id LIMIT ?1")
+    .prepare("SELECT id, data, valor, memo, status, versao FROM linha_extrato WHERE status = 'A_CLASSIFICAR' ORDER BY data, id LIMIT ?1")
     .bind(limite)
     .all<LinhaExtrato>();
   return r.results;
 }
 
 export async function obterLinha(db: D1Database, id: number): Promise<LinhaExtrato | null> {
-  return db.prepare("SELECT id, data, valor, memo, status FROM linha_extrato WHERE id = ?1").bind(id).first<LinhaExtrato>();
+  return db.prepare("SELECT id, data, valor, memo, status, versao FROM linha_extrato WHERE id = ?1").bind(id).first<LinhaExtrato>();
 }
 
 export async function proximaPendente(db: D1Database, depoisDe: { data: string; id: number }): Promise<number | null> {
@@ -91,44 +94,147 @@ export function sugestaoPara(linha: LinhaExtrato, ctx: ContextoSugestao): Sugest
   return sugerir(linha, ctx);
 }
 
+export interface ArquivoComprovanteInfo {
+  caminho: string;
+  type: string;
+  nome: string;
+}
+
+interface Ativo {
+  id: number;
+  unidadeId: number | null;
+  conta: number;
+}
+
+/** Lançamentos ativos (não estornados) de uma linha, e o que depende deles (baixas, pagamentos de reembolso). */
+async function dependencias(db: D1Database, linhaId: number) {
+  const [ativos, baixas, pagamentos] = await db.batch([
+    db
+      .prepare(
+        `SELECT l.id, l.unidade_id AS unidadeId, l.conta_id AS conta FROM lancamento l
+         WHERE l.linha_extrato_id = ?1 AND l.estorno_de_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)`,
+      )
+      .bind(linhaId),
+    db
+      .prepare(
+        `SELECT DISTINCT q.baixa_id AS baixa, q.unidade_id AS unidade FROM quitacao q JOIN lancamento l ON l.id = q.lancamento_id
+         WHERE l.linha_extrato_id = ?1`,
+      )
+      .bind(linhaId),
+    db
+      .prepare(
+        `SELECT p.reembolso_id AS reembolsoId, p.valor_centavos AS valor, r.unidade_id AS unidadeId, ld.data
+         FROM reembolso_pagamento p JOIN lancamento l ON l.id = p.lancamento_id
+         JOIN reembolso r ON r.id = p.reembolso_id JOIN lancamento ld ON ld.id = r.lancamento_despesa_id
+         WHERE l.linha_extrato_id = ?1`,
+      )
+      .bind(linhaId),
+  ]);
+  return {
+    ativos: ativos!.results as unknown as Ativo[],
+    baixas: baixas!.results as unknown as { baixa: number; unidade: number }[],
+    pagamentos: pagamentos!.results as unknown as { reembolsoId: number; valor: number; unidadeId: number; data: string }[],
+  };
+}
+
+export interface OpcoesClassificacao {
+  /** Versão da linha que o síndico viu na tela (protege contra clique duplo). */
+  versao: string | null;
+  aprenderPagador?: boolean;
+  /** Data dos lançamentos de correção quando o mês da linha já está fechado (RN08). */
+  dataCorrecao?: string;
+  comprovante?: ArquivoComprovanteInfo;
+  automatica?: boolean;
+}
+
 /**
- * Statements de uma classificação: lançamentos (só se a linha ainda estiver pendente), status da linha,
- * aprendizado (regra do favorecido ou pagador da casa) e auditoria.
- * `ctx` é atualizado em memória com o que foi aprendido, para a próxima linha do mesmo lote.
+ * Define (ou redefine) a classificação de uma linha do extrato, num só batch:
+ * 1. troca a versão da linha (só segue se ninguém mudou a linha antes);
+ * 2. desfaz o que dependia da classificação anterior (baixas, pagamentos de reembolso);
+ * 3. estorna os lançamentos anteriores (nada é apagado);
+ * 4. grava os lançamentos novos;
+ * 5. aprende (regra do favorecido/remetente/texto, ou pagador da casa) e audita.
  */
-function statementsClassificacao(
+export async function statementsDefinir(
   db: D1Database,
-  linha: LinhaExtrato,
+  linha: LinhaExtrato & { versao: string | null },
   c: Classificacao,
   plano: LancamentoPlanejado[],
-  usuarioId: number,
+  usuarioId: number | null,
   ctx: ContextoSugestao,
-  aprenderPagador: boolean,
-): { stmts: D1PreparedStatement[]; aprendeu?: string } | { erro: string } {
-  // Pagamento de reembolso: abate os reembolsos em aberto da casa (RN06).
+  opcoes: OpcoesClassificacao,
+): Promise<{ stmts: D1PreparedStatement[]; aprendeu?: string } | { erro: string }> {
+  if ((linha.versao ?? "") !== (opcoes.versao ?? "")) {
+    return { erro: "Esta linha foi alterada enquanto você classificava. Confira e tente de novo." };
+  }
+  const dep = await dependencias(db, linha.id);
+
+  // Pagamento de reembolso: o saldo considera a devolução dos pagamentos desta linha, que serão desfeitos.
   let pagamentos: { reembolsoId: number; valor: number }[] = [];
   if (c.tipo === "REEMBOLSO") {
-    const abertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.unidadeId === c.unidadeId);
+    const abertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.unidadeId === c.unidadeId).map((r) => ({ ...r }));
+    for (const p of dep.pagamentos.filter((x) => x.unidadeId === c.unidadeId)) {
+      const r = abertos.find((x) => x.id === p.reembolsoId);
+      if (r) r.saldo += p.valor;
+      else abertos.push({ id: p.reembolsoId, unidadeId: p.unidadeId, data: p.data, saldo: p.valor });
+    }
     const aloc = alocarPagamento(linha.valor, abertos);
     if (!aloc.ok) return { erro: aloc.erro };
     pagamentos = aloc.pagamentos;
-    for (const p of pagamentos) {
-      const r = abertos.find((x) => x.id === p.reembolsoId)!;
-      r.saldo -= p.valor;
-    }
-    ctx.reembolsosAbertos = (ctx.reembolsosAbertos ?? []).filter((r) => r.saldo > 0);
+    for (const p of pagamentos) abertos.find((x) => x.id === p.reembolsoId)!.saldo -= p.valor;
+    ctx.reembolsosAbertos = (ctx.reembolsosAbertos ?? [])
+      .filter((r) => r.unidadeId !== c.unidadeId)
+      .concat(abertos.filter((r) => r.saldo > 0));
   }
 
-  const pendente = "EXISTS (SELECT 1 FROM linha_extrato WHERE id = ?9 AND status = 'A_CLASSIFICAR')";
-  const stmts: D1PreparedStatement[] = plano.map((l) =>
+  const token = crypto.randomUUID();
+  const vale = "(SELECT versao FROM linha_extrato WHERE id = ?9) = ?10";
+  const novoStatus = c.tipo === "A_CLASSIFICAR" ? "A_CLASSIFICAR" : "CLASSIFICADA";
+  const stmts: D1PreparedStatement[] = [
     db
-      .prepare(
-        `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, linha_extrato_id, criado_por, unidade_id)
-         SELECT ?1, ?2, ?3, (SELECT id FROM categoria WHERE nome = ?4), ?5, ?6, 'OFX', ?9, ?7, ?8
-         WHERE ${pendente}`,
-      )
-      .bind(l.conta, l.data, l.tipo, l.categoria, l.valor, l.descricao, usuarioId, l.unidadeId, linha.id),
-  );
+      .prepare("UPDATE linha_extrato SET versao = ?1, status = ?2, motivo_ignorada = NULL WHERE id = ?3 AND COALESCE(versao, '') = ?4")
+      .bind(token, novoStatus, linha.id, opcoes.versao ?? ""),
+  ];
+
+  if (dep.baixas.length) stmts.push(...statementsDesfazer(db, dep.baixas.map((b) => b.baixa)));
+  if (dep.pagamentos.length) {
+    stmts.push(
+      db
+        .prepare(
+          `DELETE FROM reembolso_pagamento WHERE lancamento_id IN
+             (SELECT id FROM lancamento WHERE linha_extrato_id = ?1)`,
+        )
+        .bind(linha.id),
+    );
+  }
+
+  // Estorno dos lançamentos anteriores (mesma data, ou data de correção se o mês fechou).
+  for (const a of dep.ativos) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
+           SELECT l.conta_id, COALESCE(?2, l.data), l.tipo, l.categoria_id, -l.valor_centavos,
+                  substr('Estorno: ' || l.descricao_publica, 1, 80), 'OFX', l.id, ?3, l.unidade_id
+           FROM lancamento l WHERE l.id = ?1 AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
+             AND ${vale.replace("?9", "?4").replace("?10", "?5")}`,
+        )
+        .bind(a.id, opcoes.dataCorrecao ?? null, usuarioId, linha.id, token),
+    );
+  }
+
+  for (const l of plano) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, linha_extrato_id, criado_por, unidade_id)
+           SELECT ?1, ?2, ?3, (SELECT id FROM categoria WHERE nome = ?4), ?5, ?6, 'OFX', ?9, ?7, ?8
+           WHERE ${vale}`,
+        )
+        .bind(l.conta, opcoes.dataCorrecao ?? l.data, l.tipo, l.categoria, l.valor, l.descricao, usuarioId, l.unidadeId, linha.id, token),
+    );
+  }
 
   for (const p of pagamentos) {
     stmts.push(
@@ -138,31 +244,38 @@ function statementsClassificacao(
            SELECT ?1, l.id, ?2 FROM lancamento l
            WHERE l.linha_extrato_id = ?3 AND l.conta_id = 1 AND l.estorno_de_id IS NULL
              AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
-             AND NOT EXISTS (SELECT 1 FROM reembolso_pagamento rp WHERE rp.lancamento_id = l.id AND rp.reembolso_id = ?1)
+             AND (SELECT versao FROM linha_extrato WHERE id = ?3) = ?4
            ORDER BY l.id DESC LIMIT 1`,
         )
-        .bind(p.reembolsoId, p.valor, linha.id),
+        .bind(p.reembolsoId, p.valor, linha.id, token),
     );
   }
-  if (c.tipo === "REEMBOLSO") stmts.push(recalcularReembolsos(db, c.unidadeId));
 
-  stmts.push(
-    c.tipo === "IGNORAR"
-      ? db
-          .prepare("UPDATE linha_extrato SET status = 'IGNORADA', motivo_ignorada = ?2 WHERE id = ?1 AND status = 'A_CLASSIFICAR'")
-          .bind(linha.id, c.motivo.trim().slice(0, 200))
-      : db.prepare("UPDATE linha_extrato SET status = 'CLASSIFICADA' WHERE id = ?1 AND status = 'A_CLASSIFICAR'").bind(linha.id),
-    auditar(db, {
-      usuarioId,
-      acao: c.tipo === "IGNORAR" ? "IGNORAR" : "CLASSIFICAR",
-      entidade: "linha_extrato",
-      depois: { linha: linha.id, classificacao: c, lancamentos: plano, ...(pagamentos.length ? { reembolsos: pagamentos } : {}) },
-    }),
-  );
+  if (opcoes.comprovante && c.tipo === "DESPESA") {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO comprovante (lancamento_id, arquivo_path, content_type, nome_original, enviado_por)
+           SELECT id, ?2, ?3, ?4, ?5 FROM lancamento WHERE linha_extrato_id = ?1 AND conta_id = 1 AND estorno_de_id IS NULL
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .bind(linha.id, opcoes.comprovante.caminho, opcoes.comprovante.type, opcoes.comprovante.nome.slice(0, 120), usuarioId),
+    );
+  }
 
+  // Recalcula as casas e reembolsos afetados (antes e depois).
+  const casas = new Set<number>([
+    ...dep.ativos.map((a) => a.unidadeId).filter((u): u is number => u !== null),
+    ...dep.baixas.map((b) => b.unidade),
+    ...dep.pagamentos.map((p) => p.unidadeId),
+    ...plano.map((l) => l.unidadeId).filter((u): u is number => u !== null),
+  ]);
+  for (const u of casas) stmts.push(recalcularCasa(db, u), recalcularReembolsos(db, u));
+
+  // Aprendizado: o sistema lembra na próxima importação.
   let aprendeu: string | undefined;
   const regra = plano[0] ? regraAprendida(linha.memo, c, plano[0].descricao) : undefined;
-  if (regra) {
+  if (regra && !opcoes.automatica) {
     stmts.push(
       db.prepare("DELETE FROM regra_classificacao WHERE padrao_memo IS ?1 AND doc_mascarado IS ?2").bind(regra.nome, regra.documento),
       db
@@ -173,9 +286,9 @@ function statementsClassificacao(
         .bind(regra.nome, regra.documento, regra.tipo, regra.categoria, regra.descricao),
     );
     ctx.regras = ctx.regras.filter((r) => !(r.nome === regra.nome && r.documento === regra.documento)).concat(regra);
+    aprendeu = "O sistema vai lembrar desta classificação.";
   }
-
-  const pagador = aprenderPagador ? pagadorAprendido(linha.memo, c) : undefined;
+  const pagador = (opcoes.aprenderPagador ?? true) ? pagadorAprendido(linha.memo, c) : undefined;
   if (pagador && !conflitoPagador(pagador.unidadeId, pagador, ctx.pagadores)) {
     stmts.push(
       db
@@ -186,56 +299,61 @@ function statementsClassificacao(
     ctx.pagadores = ctx.pagadores.concat(pagador);
     aprendeu = `Pagador cadastrado na Casa ${pagador.unidadeId}.`;
   }
+
+  stmts.push(
+    auditar(db, {
+      usuarioId,
+      acao: opcoes.automatica ? "CLASSIFICAR_AUTOMATICO" : dep.ativos.length ? "RECLASSIFICAR" : "CLASSIFICAR",
+      entidade: "linha_extrato",
+      antes: dep.ativos.length ? { lancamentos: dep.ativos.map((a) => a.id), baixasDesfeitas: dep.baixas.map((b) => b.baixa) } : undefined,
+      depois: { linha: linha.id, classificacao: c, lancamentos: plano, ...(pagamentos.length ? { reembolsos: pagamentos } : {}) },
+    }),
+  );
   return { stmts, aprendeu };
 }
 
-/** Classifica uma linha (tela da linha). Grava tudo num só batch. */
+/** Classifica ou reclassifica uma linha (tela da linha). */
 export async function classificarLinha(
   env: { DB: D1Database; ARQUIVOS: R2Bucket },
   linhaId: number,
   c: Classificacao,
   usuarioId: number,
-  opcoes: { comprovante?: ArquivoComprovante; aprenderPagador?: boolean } = {},
+  opcoes: { versao: string | null; comprovante?: ArquivoComprovante; aprenderPagador?: boolean },
 ): Promise<{ ok: true; aprendeu?: string } | { ok: false; erro: string }> {
   const db = env.DB;
   const linha = await obterLinha(db, linhaId);
   if (!linha) return { ok: false, erro: "Linha não encontrada." };
-  if (linha.status !== "A_CLASSIFICAR") return { ok: false, erro: "Esta linha já foi classificada." };
 
   const plano = planejarClassificacao(linha, c, await listarCategorias(db));
   if (!plano.ok) return plano;
 
-  const ctx = await carregarContexto(db);
-  const st = statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, opcoes.aprenderPagador ?? true);
-  if ("erro" in st) return { ok: false, erro: st.erro };
-  const { stmts, aprendeu } = st;
+  const fechado = await db
+    .prepare("SELECT 1 FROM competencia WHERE ano_mes = ?1 AND status = 'FECHADA'")
+    .bind(linha.data.slice(0, 7))
+    .first();
 
-  const comprovante = opcoes.comprovante;
-  if (comprovante && c.tipo === "DESPESA") {
-    const ext = TIPOS_COMPROVANTE[comprovante.type] ?? "bin";
+  let comprovante: ArquivoComprovanteInfo | undefined;
+  if (opcoes.comprovante && c.tipo === "DESPESA") {
+    const ext = TIPOS_COMPROVANTE[opcoes.comprovante.type] ?? "bin";
     const caminho = `comprovantes/${linha.data.slice(0, 7)}/linha-${linhaId}-${crypto.randomUUID()}.${ext}`;
-    await env.ARQUIVOS.put(caminho, comprovante.bytes, { httpMetadata: { contentType: comprovante.type } });
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO comprovante (lancamento_id, arquivo_path, content_type, nome_original, enviado_por)
-           SELECT id, ?2, ?3, ?4, ?5 FROM lancamento WHERE linha_extrato_id = ?1 AND conta_id = 1 AND estorno_de_id IS NULL
-           ORDER BY id DESC LIMIT 1`,
-        )
-        .bind(linhaId, caminho, comprovante.type, comprovante.nome.slice(0, 120), usuarioId),
-    );
+    await env.ARQUIVOS.put(caminho, opcoes.comprovante.bytes, { httpMetadata: { contentType: opcoes.comprovante.type } });
+    comprovante = { caminho, type: opcoes.comprovante.type, nome: opcoes.comprovante.nome };
   }
 
-  await db.batch(stmts);
-  return aprendeu ? { ok: true, aprendeu } : { ok: true };
+  const st = await statementsDefinir(db, linha, c, plano.valor, usuarioId, await carregarContexto(db), {
+    versao: opcoes.versao,
+    aprenderPagador: opcoes.aprenderPagador,
+    dataCorrecao: fechado ? hojeEmBrasilia() : undefined,
+    comprovante,
+  });
+  if ("erro" in st) return { ok: false, erro: st.erro };
+  await db.batch(st.stmts);
+  return st.aprendeu ? { ok: true, aprendeu: st.aprendeu } : { ok: true };
 }
 
 export const TAMANHO_MAXIMO_LOTE = 50;
 
-/**
- * Confirma as sugestões das linhas marcadas. A sugestão é recalculada aqui (o formulário só manda os ids),
- * e tudo vai num único batch.
- */
+/** Confirma as sugestões das linhas marcadas (recalculadas aqui), num único batch. */
 export async function confirmarSugestoes(
   db: D1Database,
   ids: number[],
@@ -246,7 +364,7 @@ export async function confirmarSugestoes(
   const [linhas, categorias, ctx] = await Promise.all([
     db
       .prepare(
-        `SELECT id, data, valor, memo, status FROM linha_extrato
+        `SELECT id, data, valor, memo, status, versao FROM linha_extrato
          WHERE status = 'A_CLASSIFICAR' AND id IN (SELECT value FROM json_each(?1)) ORDER BY data, id`,
       )
       .bind(JSON.stringify(unicos))
@@ -261,7 +379,7 @@ export async function confirmarSugestoes(
     const c = sugerir(linha, ctx)?.classificacao;
     const plano = c ? planejarClassificacao(linha, c, categorias) : undefined;
     if (!c || !plano?.ok) continue;
-    const st = statementsClassificacao(db, linha, c, plano.valor, usuarioId, ctx, true);
+    const st = await statementsDefinir(db, linha, c, plano.valor, usuarioId, ctx, { versao: linha.versao });
     if ("erro" in st) continue;
     stmts.push(...st.stmts);
     confirmadas++;
@@ -275,4 +393,28 @@ export async function obterComprovante(db: D1Database, lancamentoId: number) {
     .prepare("SELECT arquivo_path, content_type, nome_original FROM comprovante WHERE lancamento_id = ?1")
     .bind(lancamentoId)
     .first<{ arquivo_path: string; content_type: string; nome_original: string | null }>();
+}
+
+export interface LancamentoDaLinha {
+  id: number;
+  conta: string;
+  categoria: string;
+  descricao: string;
+  valor: number;
+  unidadeId: number | null;
+}
+
+/** Classificação atual de uma linha: seus lançamentos ativos. */
+export async function lancamentosDaLinha(db: D1Database, linhaId: number): Promise<LancamentoDaLinha[]> {
+  const r = await db
+    .prepare(
+      `SELECT l.id, k.nome AS conta, c.nome AS categoria, l.descricao_publica AS descricao, l.valor_centavos AS valor, l.unidade_id AS unidadeId
+       FROM lancamento l JOIN categoria c ON c.id = l.categoria_id JOIN conta k ON k.id = l.conta_id
+       WHERE l.linha_extrato_id = ?1 AND l.estorno_de_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)
+       ORDER BY l.id`,
+    )
+    .bind(linhaId)
+    .all<LancamentoDaLinha>();
+  return r.results;
 }
