@@ -1,0 +1,134 @@
+import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import type { Ambiente } from "../types";
+import { Layout, type AbaSindico } from "../web/layout";
+import { resumoPainel } from "../dados/painel";
+import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
+import { formatarBRL } from "../domain/dinheiro";
+
+/** Rotas do síndico: tudo em /sindico/*, bloqueado para morador. */
+export const sindico = new Hono<Ambiente>();
+
+sindico.use("*", async (c, next) => {
+  if (c.get("usuario")?.perfil !== "SINDICO") {
+    return c.html(
+      <Layout titulo="Acesso">
+        <h1>Área do síndico</h1>
+        <p>Esta página é só para o síndico.</p>
+        <a href="/">Voltar ao início</a>
+      </Layout>,
+      403,
+    );
+  }
+  return next();
+});
+
+// Formulários só são aceitos vindos do próprio sistema.
+sindico.use("*", csrf());
+
+sindico.get("/", async (c) => {
+  const competencia = competenciaAtual();
+  const r = await resumoPainel(c.env.DB, competencia);
+  const nomeMes = nomeDaCompetencia(competencia);
+  const pct = r.contribuicoes.total ? Math.round((r.contribuicoes.quitadas / r.contribuicoes.total) * 100) : 0;
+  const abertas = r.contribuicoes.total - r.contribuicoes.quitadas;
+
+  return c.html(
+    <Layout titulo="Painel" aba="painel">
+      <header class="topo">
+        <div>
+          <span class="sub">Residencial Chuí · Síndico</span>
+          <h1>Painel</h1>
+        </div>
+        <span class="sub">{nomeMes}</span>
+      </header>
+
+      <section class="destaque" aria-label="Saldo em caixa">
+        <span class="rot">Saldo em caixa (conta corrente)</span>
+        <span class="valor">{formatarBRL(r.saldoCorrente)}</span>
+        <span class="pequeno">
+          {r.atualizadoEm ? `Último lançamento em ${formatarData(r.atualizadoEm)}` : "Nenhum extrato importado ainda"}
+        </span>
+      </section>
+
+      <div class="grade2">
+        <section class="indicador">
+          <span class="rot">Receitas do mês</span>
+          <span class="valor receita">{formatarBRL(r.receitasMes)}</span>
+        </section>
+        <section class="indicador">
+          <span class="rot">Despesas do mês</span>
+          <span class="valor despesa">{formatarBRL(r.despesasMes)}</span>
+        </section>
+      </div>
+
+      <section class="cartao">
+        <div class="cab">
+          <h2>Contribuições de {nomeMes.split(" ")[0]!.toLowerCase()}</h2>
+          {r.contribuicoes.total > 0 && (
+            <span class="sub">
+              {r.contribuicoes.quitadas} de {r.contribuicoes.total} pagas
+            </span>
+          )}
+        </div>
+        {r.contribuicoes.total > 0 ? (
+          <>
+            <div class="barra" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div style={`width:${pct}%`} />
+            </div>
+            <div class="linha">
+              <span class={abertas ? "atencao sub" : "sub"}>
+                {abertas ? `${abertas} em aberto · ${formatarBRL(r.contribuicoes.emAberto)}` : "Todas pagas"}
+              </span>
+              <a href="/sindico/cobrancas" class="acao">Ver cobranças</a>
+            </div>
+          </>
+        ) : (
+          <span class="sub">As contribuições do mês ainda não foram geradas.</span>
+        )}
+      </section>
+
+      <section class="cartao">
+        <div class="cab">
+          <h2>Últimos lançamentos</h2>
+          <a href="/sindico/lancamentos">Ver todos</a>
+        </div>
+        {r.ultimos.length === 0 ? (
+          <span class="sub">Ainda não há lançamentos. Eles aparecem depois da importação do extrato.</span>
+        ) : (
+          r.ultimos.map((l) => (
+            <div class="linha">
+              <div>
+                <span class="titulo">{l.descricao}</span>
+                <span class="pequeno">
+                  {formatarData(l.data, true)} · {l.categoria}
+                </span>
+              </div>
+              <span class={`valor ${l.valor < 0 ? "despesa" : "receita"}`}>
+                {l.valor < 0 ? "− " : "+ "}
+                {formatarBRL(Math.abs(l.valor))}
+              </span>
+            </div>
+          ))
+        )}
+      </section>
+    </Layout>,
+  );
+});
+
+/** Telas das próximas sprints. */
+const EM_CONSTRUCAO: { rota: string; aba: AbaSindico; titulo: string; quando: string }[] = [
+  { rota: "/lancamentos", aba: "lancamentos", titulo: "Lançamentos", quando: "Sprint 2 (importação do extrato)" },
+  { rota: "/cobrancas", aba: "cobrancas", titulo: "Cobranças", quando: "Sprint 3 (contribuições e baixa)" },
+  { rota: "/fechamento", aba: "fechamento", titulo: "Fechamento", quando: "Sprint 4 (fechamento mensal e semestral)" },
+];
+for (const t of EM_CONSTRUCAO) {
+  sindico.get(t.rota, (c) =>
+    c.html(
+      <Layout titulo={t.titulo} aba={t.aba}>
+        <h1>{t.titulo}</h1>
+        <div class="aviso info">Tela em construção. Previsão: {t.quando}.</div>
+      </Layout>,
+    ),
+  );
+}
