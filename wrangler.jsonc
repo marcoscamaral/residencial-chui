@@ -18,7 +18,8 @@
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": "",
     "EMAIL_DEV": "sindico@local",
-    "CHAVE_PIX": "residencialchui@gmail.com"
+    "CHAVE_PIX": "residencialchui@gmail.com",
+    "PIX_CIDADE": ""
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "residencialchui-local", "database_id": "local", "migrations_dir": "migrations" }
@@ -34,7 +35,8 @@
         "ACCESS_TEAM_DOMAIN": "pulsotech.cloudflareaccess.com",
         "ACCESS_AUD": "6ee877ee90eb65a1df18f73890fdbfb9a15bc1c1832f6a97a85009c2523c0a55",
         "EMAIL_DEV": "",
-        "CHAVE_PIX": "residencialchui@gmail.com"
+        "CHAVE_PIX": "residencialchui@gmail.com",
+        "PIX_CIDADE": ""
       },
       "d1_databases": [
         { "binding": "DB", "database_name": "residencialchui-staging", "database_id": "423410d2-59a0-400e-b9fd-4d2e62b56527", "migrations_dir": "migrations" }
@@ -49,7 +51,8 @@
         "ACCESS_TEAM_DOMAIN": "",
         "ACCESS_AUD": "",
         "EMAIL_DEV": "",
-        "CHAVE_PIX": "residencialchui@gmail.com"
+        "CHAVE_PIX": "residencialchui@gmail.com",
+        "PIX_CIDADE": ""
       },
       "d1_databases": [
         { "binding": "DB", "database_name": "residencialchui-prod", "database_id": "54ee1ab3-9559-4091-8362-445ef3eec249", "migrations_dir": "migrations" }
