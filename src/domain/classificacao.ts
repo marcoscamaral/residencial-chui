@@ -150,3 +150,41 @@ export function validarComprovante(arquivo: { type: string; size: number }): str
   if (arquivo.size > TAMANHO_MAXIMO_COMPROVANTE) return "Comprovante maior que 10 MB.";
   return undefined;
 }
+
+/** Lançamento ativo (não estornado) de uma linha do extrato. */
+export interface LancamentoAtivoDaLinha {
+  conta: number;
+  categoria: string;
+}
+
+/**
+ * Primeira classificação sem estorno (#50): o lançamento provisório "A classificar" vira o definitivo
+ * (mesmo id, só muda tipo, categoria, descrição e casa) quando:
+ * - a linha tem só ele ativo, na conta corrente;
+ * - a nova classificação não é "A classificar";
+ * - o mês está aberto (com mês fechado a correção é por estorno, na data de correção);
+ * - o primeiro lançamento planejado fica na conta corrente, com a mesma data e o mesmo valor da linha.
+ * Fora disso (reclassificação de algo já classificado, mês fechado), corrige-se por estorno + novo.
+ * A trava do banco (migration 0011) garante o mesmo: conta, valor, data, origem e linha não mudam.
+ */
+export function atualizaProvisorio(
+  ativos: LancamentoAtivoDaLinha[],
+  c: Classificacao,
+  plano: LancamentoPlanejado[],
+  linha: { data: string; valor: Centavos },
+  mesFechado: boolean,
+): boolean {
+  const [ativo] = ativos;
+  const [primeiro] = plano;
+  return (
+    ativos.length === 1 &&
+    ativo!.categoria === CATEGORIA_A_CLASSIFICAR &&
+    ativo!.conta === CONTA.CORRENTE &&
+    c.tipo !== "A_CLASSIFICAR" &&
+    !mesFechado &&
+    primeiro !== undefined &&
+    primeiro.conta === CONTA.CORRENTE &&
+    primeiro.data === linha.data &&
+    primeiro.valor === linha.valor
+  );
+}
