@@ -1,0 +1,192 @@
+import { Hono } from "hono";
+import type { Ambiente } from "../types";
+import { Aviso, Layout } from "../web/layout";
+import { formatarBRL } from "../domain/dinheiro";
+import { formatarData, nomeDaCompetencia } from "../domain/calendario";
+import { lerValor, ultimoDiaDoMes } from "../domain/fechamento";
+import { fecharMes, mesesDoSistema, pdfDoMes, previaFechamento, proximoAFechar } from "../dados/fechamento";
+
+/** Fechamento mensal (montado em /sindico/fechamento). */
+export const fechamento = new Hono<Ambiente>();
+
+const reais = (v: number) => (v / 100).toFixed(2).replace(".", ",");
+
+function Icone(props: { ok: boolean }) {
+  return props.ok ? (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1F6F54" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="OK" style="flex:none;margin-top:1px">
+      <path d="M5 12.5l4.5 4.5L19 7" />
+    </svg>
+  ) : (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C2560C" stroke-width="2.2" stroke-linecap="round" role="img" aria-label="Pendente" style="flex:none;margin-top:1px">
+      <path d="M12 7v6M12 17h.01" />
+      <circle cx="12" cy="12" r="9" />
+    </svg>
+  );
+}
+
+fechamento.get("/", async (c) => {
+  const meses = await mesesDoSistema(c.env.DB);
+  const proximo = proximoAFechar(meses);
+  const pedido = c.req.query("mes");
+  const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : proximo;
+  const fechados = meses.filter((m) => m.status === "FECHADA").reverse();
+
+  if (!competencia) {
+    return c.html(
+      <Layout titulo="Fechamento" aba="fechamento">
+        <h1>Fechamento</h1>
+        <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+        <div class="aviso info">{meses.length ? "Todos os meses estão fechados." : "Ainda não há movimento para fechar."}</div>
+      </Layout>,
+    );
+  }
+  const mes = meses.find((m) => m.competencia === competencia)!;
+  const p = mes.status === "ABERTA" ? await previaFechamento(c.env.DB, competencia, meses) : undefined;
+  const nomeMes = nomeDaCompetencia(competencia);
+  const mesCurto = nomeMes.split(" ")[0]!.toLowerCase();
+
+  return c.html(
+    <Layout titulo="Fechamento" aba="fechamento">
+      <header class="topo">
+        <div>
+          <span class="sub">Fechamento</span>
+          <h1>{nomeMes}</h1>
+        </div>
+        {proximo && proximo !== competencia && (
+          <a class="botao secundario" href="/sindico/fechamento">Próximo a fechar</a>
+        )}
+      </header>
+      <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+
+      {mes.status === "FECHADA" ? (
+        <section class="cartao">
+          <span class="sub">Fechado em {formatarData(mes.fechadaEm ?? "")}. Um mês fechado não muda mais.</span>
+          <a class="botao" href={`/sindico/fechamento/${competencia}/pdf`} target="_blank" rel="noopener">Abrir PDF</a>
+        </section>
+      ) : (
+        <>
+          <section class="cartao">
+            <h2>Resumo do mês (conta corrente)</h2>
+            <div class="linha"><span class="sub">Saldo inicial</span><span>{formatarBRL(p!.saldoInicialCorrente)}</span></div>
+            <div class="linha"><span class="sub">Receitas</span><span class="valor receita">+ {formatarBRL(p!.receitas)}</span></div>
+            <div class="linha"><span class="sub">Despesas</span><span class="valor despesa">− {formatarBRL(p!.despesas)}</span></div>
+            <div style="height:1px;background:var(--borda)" />
+            <div class="linha"><strong>Saldo final</strong><strong>{formatarBRL(p!.saldoFinalCorrente)}</strong></div>
+            <span class="pequeno">Receitas e despesas somam todas as contas; movimentações entre contas não entram.</span>
+          </section>
+
+          <form class="lista" method="post" action={`/sindico/fechamento/${competencia}`}>
+            <section class="cartao">
+              <h2>Conferência</h2>
+              {p!.itens.map((i) => (
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <Icone ok={i.ok} />
+                  <span style="font-size:14px;line-height:1.4;flex:1">
+                    {i.texto}
+                    {i.acao && (
+                      <>
+                        {" · "}
+                        <a class="acao" href={i.acao.href}>{i.acao.texto}</a>
+                      </>
+                    )}
+                  </span>
+                </div>
+              ))}
+              {p!.creditosSemBaixa > 0 && (
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <Icone ok={false} />
+                  <span style="font-size:14px;line-height:1.4">
+                    {p!.creditosSemBaixa} {p!.creditosSemBaixa === 1 ? "crédito" : "créditos"} de contribuição sem baixa. Faça a baixa antes de
+                    fechar: o PDF não muda depois e mostraria essas contribuições em aberto ·{" "}
+                    <a class="acao" href="/sindico/cobrancas/automatica">Baixar</a>
+                  </span>
+                </div>
+              )}
+              {p!.abertasDoMes > 0 && (
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <Icone ok={false} />
+                  <span style="font-size:14px;line-height:1.4">
+                    {p!.abertasDoMes} {p!.abertasDoMes === 1 ? "contribuição" : "contribuições"} em aberto ({formatarBRL(p!.emAberto)}). Não
+                    impede o fechamento: entra no relatório como inadimplência do mês, sem identificar as casas.
+                  </span>
+                </div>
+              )}
+            </section>
+
+            <section class="cartao">
+              <h2>Fundo de reserva</h2>
+              <label>
+                Saldo da aplicação em {formatarData(ultimoDiaDoMes(competencia))} (R$)
+                <input type="text" name="saldo_aplicacao" inputmode="decimal" required value={reais(p!.saldoAplicacaoCalculado)} />
+              </label>
+              <span class="pequeno">
+                Confira no app do banco. O rendimento do mês é a diferença para {formatarBRL(p!.saldoAplicacaoCalculado)} (saldo anterior{" "}
+                {formatarBRL(p!.saldoAplicacaoAnterior)}
+                {p!.movimentoAplicacao ? `, ${p!.movimentoAplicacao > 0 ? "aplicações" : "resgates"} ${formatarBRL(Math.abs(p!.movimentoAplicacao))}` : ""}). Se não souber
+                o saldo deste mês, deixe como está: o rendimento entra quando você informar o saldo num mês seguinte.
+              </span>
+            </section>
+
+            <section class="cartao">
+              <label style="flex-direction:row;align-items:center;gap:10px;font-weight:400;min-height:44px">
+                <input type="checkbox" name="conferido" value="1" required style="width:20px;height:20px;accent-color:#1F6F54" />
+                <span style="font-size:14px;line-height:1.4">Conferi o saldo final com o extrato do banco</span>
+              </label>
+            </section>
+
+            <div class="aviso info">
+              Depois de fechado, {mesCurto} não pode mais ser alterado. Correções entram como estorno no próximo mês aberto.
+            </div>
+            <button class="botao largo" type="submit" disabled={!p!.pode} style={p!.pode ? "" : "background:#DDE1DB;color:#56615B;cursor:not-allowed"}>
+              Fechar {mesCurto} e gerar PDF
+            </button>
+          </form>
+        </>
+      )}
+
+      {fechados.length > 0 && (
+        <section class="cartao">
+          <h2>Meses fechados</h2>
+          {fechados.map((m) => (
+            <div class="linha">
+              <div>
+                <span class="titulo">{nomeDaCompetencia(m.competencia)}</span>
+                <span class="pequeno">Fechado em {formatarData(m.fechadaEm ?? "")}</span>
+              </div>
+              <a class="acao" href={`/sindico/fechamento/${m.competencia}/pdf`} target="_blank" rel="noopener">PDF</a>
+            </div>
+          ))}
+        </section>
+      )}
+    </Layout>,
+  );
+});
+
+fechamento.post("/:mes", async (c) => {
+  const competencia = c.req.param("mes");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(competencia)) return c.notFound();
+  const form = await c.req.parseBody();
+  const volta = (k: string, m: string) => c.redirect(`/sindico/fechamento?mes=${competencia}&${k}=${encodeURIComponent(m)}`, 303);
+  if (form.conferido !== "1") return volta("erro", "Confirme que conferiu o saldo final com o extrato do banco.");
+  const saldo = lerValor(String(form.saldo_aplicacao ?? ""));
+  if (saldo === undefined || saldo < 0) return volta("erro", "Saldo da aplicação inválido.");
+  const r = await fecharMes(c.env, competencia, saldo, c.get("usuario")!.id);
+  if (!r.ok) return volta("erro", r.erro);
+  const nome = nomeDaCompetencia(competencia);
+  return c.redirect(
+    `/sindico/fechamento?ok=${encodeURIComponent(`${nome} fechado${r.rendimento ? `; rendimento do fundo de ${formatarBRL(r.rendimento)} lançado` : ""}.`)}`,
+    303,
+  );
+});
+
+fechamento.get("/:mes/pdf", async (c) => {
+  const obj = await pdfDoMes(c.env, c.req.param("mes"));
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="prestacao-de-contas-${c.req.param("mes")}.pdf"`,
+      "Cache-Control": "private, max-age=3600",
+    },
+  });
+});
