@@ -12,6 +12,7 @@ import { contribuicoes } from "./contribuicoes";
 import { cobrancas } from "./cobrancas";
 import { reembolsos } from "./reembolsos";
 import { pendenciasRotas } from "./pendencias";
+import { categorias as categoriasRotas } from "./categorias";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
@@ -154,6 +155,7 @@ sindico.get("/", async (c) => {
         <h2>Cadastros</h2>
         <a class="botao secundario" href="/sindico/casas">Casas, moradores e pagadores</a>
         <a class="botao secundario" href="/sindico/contribuicoes/valor">Valor da contribuição</a>
+        <a class="botao secundario" href="/sindico/categorias">Tipos de lançamento</a>
       </section>
     </Layout>,
   );
@@ -166,6 +168,7 @@ sindico.route("/contribuicoes", contribuicoes);
 sindico.route("/cobrancas", cobrancas);
 sindico.route("/reembolsos", reembolsos);
 sindico.route("/pendencias", pendenciasRotas);
+sindico.route("/categorias", categoriasRotas);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {

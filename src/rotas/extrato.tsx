@@ -392,7 +392,10 @@ extrato.get("/classificar/:id", async (c) => {
                   <input type="file" name="comprovante" accept="application/pdf,image/*" />
                 </label>
               )}
-              <span class="pequeno">Não coloque nomes de moradores na descrição: ela aparece para todos.</span>
+              <span class="pequeno">
+                Não coloque nomes de moradores na descrição: ela aparece para todos. Falta um tipo?{" "}
+                <a class="acao" href={`/sindico/categorias?voltar=${encodeURIComponent(`/sindico/extrato/classificar/${linha.id}`)}`}>Incluir novo tipo</a>
+              </span>
               <button class="botao" type="submit">Confirmar</button>
             </form>
           </details>
