@@ -1,5 +1,5 @@
 import type { Competencia } from "../domain/calendario";
-import { conciliar, planejarEstorno, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
+import { conciliar, planejarEstorno, planejarTrocaDeCategoria, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
 import { auditar } from "./auditoria";
 import { CONTA } from "./categorias";
 import { recalcularCasa, statementsDesfazer } from "./baixa";
@@ -174,4 +174,54 @@ export async function ultimoMesComMovimento(db: D1Database): Promise<Competencia
     )
     .first<{ m: string | null }>();
   return r?.m ?? null;
+}
+
+/** Troca categoria e descrição de um lançamento manual: estorno + novo; reembolso e comprovante seguem o novo. */
+export async function trocarCategoria(
+  db: D1Database,
+  id: number,
+  nova: { categoria: string; descricao: string },
+  usuarioId: number,
+  hoje: string,
+): Promise<{ ok: true; novoId: number } | { ok: false; erro: string }> {
+  const dados = await obterLancamento(db, id);
+  if (!dados) return { ok: false, erro: "Lançamento não encontrado." };
+  const l = dados.lancamento;
+  const [categorias, fechado, comp] = await db.batch([
+    db.prepare("SELECT nome, tipo FROM categoria WHERE ativa = 1"),
+    db.prepare("SELECT 1 FROM competencia WHERE ano_mes = ?1 AND status = 'FECHADA'").bind(l.data.slice(0, 7)),
+    db.prepare("SELECT 1 FROM baixa WHERE lancamento_compensacao_id = ?1").bind(id),
+  ]);
+  if (comp!.results.length) return { ok: false, erro: "Este lançamento é o abatimento de uma baixa: desfaça a baixa em Cobranças." };
+  const plano = planejarTrocaDeCategoria(l, nova, categorias!.results as never, l.categoria);
+  if (!plano.ok) return plano;
+  const data = fechado!.results.length ? hoje : l.data;
+
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
+         SELECT conta_id, ?2, tipo, categoria_id, -valor_centavos, substr('Estorno: ' || descricao_publica, 1, 80), 'MANUAL', id, ?3, unidade_id
+         FROM lancamento WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = ?1)`,
+      )
+      .bind(id, data, usuarioId),
+    db
+      .prepare(
+        `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, criado_por, unidade_id)
+         SELECT conta_id, ?2, tipo, (SELECT id FROM categoria WHERE nome = ?3), valor_centavos, ?4, 'MANUAL', ?5, unidade_id
+         FROM lancamento WHERE id = ?1 AND (SELECT COUNT(*) FROM lancamento x WHERE x.estorno_de_id = ?1) = 1
+           AND (SELECT MAX(id) FROM lancamento) = (SELECT id FROM lancamento x WHERE x.estorno_de_id = ?1)`,
+      )
+      .bind(id, data, nova.categoria, plano.descricao, usuarioId),
+    db.prepare("UPDATE reembolso SET lancamento_despesa_id = (SELECT MAX(id) FROM lancamento) WHERE lancamento_despesa_id = ?1").bind(id),
+    db
+      .prepare(
+        `INSERT INTO comprovante (lancamento_id, arquivo_path, content_type, nome_original, enviado_por)
+         SELECT (SELECT MAX(id) FROM lancamento), arquivo_path, content_type, nome_original, enviado_por FROM comprovante WHERE lancamento_id = ?1`,
+      )
+      .bind(id),
+    auditar(db, { usuarioId, acao: "RECLASSIFICAR", entidade: "lancamento", antes: { id, categoria: l.categoria, descricao: l.descricao }, depois: { ...nova, descricao: plano.descricao } }),
+  ]);
+  const novo = await db.prepare("SELECT MAX(id) AS id FROM lancamento WHERE estorno_de_id IS NULL AND criado_por = ?1").bind(usuarioId).first<{ id: number }>();
+  return { ok: true, novoId: novo!.id };
 }
