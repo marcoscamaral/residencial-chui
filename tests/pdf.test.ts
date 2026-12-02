@@ -53,6 +53,10 @@ describe("PDF semestral", () => {
         contribuicoes: { pagas: 50, total: 54, emAberto: 48000 },
         reembolsos: 18000,
         chamadasExtras: 0,
+        obras: [
+          { titulo: "Pintura do muro", situacao: "CONCLUIDA", dataConclusao: "2025-05-20", estimado: 300000, realizado: 285000 },
+          { titulo: "Troca do portão", situacao: "EM_ANDAMENTO", dataConclusao: null, estimado: null, realizado: 120000 },
+        ],
       },
       "2025-07-03",
     );

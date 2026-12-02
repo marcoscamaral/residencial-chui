@@ -1,4 +1,5 @@
 import { MOTIVO_HISTORICO } from "../domain/comprovantes";
+import { NOME_SITUACAO } from "../domain/obras";
 import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { nomeDoSemestre } from "../domain/fechamento";
@@ -94,6 +95,17 @@ export async function pdfSemestral(r: RelatorioSemestral, geradoEm: string): Pro
   pdf.linha([`Recebidas: ${r.contribuicoes.pagas} de ${r.contribuicoes.total} (${pct}%)`, ""]);
   pdf.linha(["Em aberto no semestre", formatarBRL(r.contribuicoes.emAberto)], { negrito: true });
   pdf.paragrafo("As casas não são identificadas. Pagamentos em atraso quitam o mês de referência.");
+
+  if (r.obras.length) {
+    pdf.secao("Obras do semestre");
+    const pesos = [2.6, 1.3, 1.2, 1.2];
+    pdf.linha(["Obra", "Situação", "Estimado", "Realizado"], { cabecalho: true, pesos });
+    for (const o of r.obras) {
+      const situacao = o.situacao === "CONCLUIDA" && o.dataConclusao ? `concluída ${formatarData(o.dataConclusao, true)}` : NOME_SITUACAO[o.situacao].toLowerCase();
+      pdf.linha([o.titulo, situacao, o.estimado === null ? "—" : formatarBRL(o.estimado), formatarBRL(o.realizado)], { pesos });
+    }
+    pdf.paragrafo("Realizado: despesas ligadas à obra até o fim do semestre, com os estornos descontados.");
+  }
 
   if (r.reembolsos || r.chamadasExtras) {
     pdf.secao("Reembolsos e chamadas extras");

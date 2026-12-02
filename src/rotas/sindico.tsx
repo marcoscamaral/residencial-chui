@@ -19,6 +19,9 @@ import { reembolsos } from "./reembolsos";
 import { pendenciasRotas } from "./pendencias";
 import { categorias as categoriasRotas } from "./categorias";
 import { fechamento } from "./fechamento";
+import { obras } from "./obras";
+import { listarObras } from "../dados/obras";
+import { EstimadoRealizado } from "../web/obras";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { conciliacoes } from "../dados/lancamentos";
 import { contarPendentes } from "../dados/extrato";
@@ -58,13 +61,15 @@ sindico.post("/fundo", async (c) => {
 sindico.get("/", async (c) => {
   const competencia = competenciaAtual();
   await garantirContribuicoes(c.env.DB, competencia);
-  const [r, pendentes, concs, fundo, sindicos] = await Promise.all([
+  const [r, pendentes, concs, fundo, sindicos, todasObras] = await Promise.all([
     resumoPainel(c.env.DB, competencia),
     contarPendentes(c.env.DB),
     conciliacoes(c.env.DB),
     saldoFundoEmTela(c.env.DB, hojeEmBrasilia()),
     listarSindicos(c.env.DB),
+    listarObras(c.env.DB, { publico: false }),
   ]);
+  const emAndamento = todasObras.filter((o) => o.situacao === "EM_ANDAMENTO");
   const comDiferenca = concs.filter((m) => m.diferenca !== 0);
   const nomeMes = nomeDaCompetencia(competencia);
   const pct = r.contribuicoes.total ? Math.round((r.contribuicoes.quitadas / r.contribuicoes.total) * 100) : 0;
@@ -165,6 +170,20 @@ sindico.get("/", async (c) => {
         )}
       </section>
 
+      <section class="cartao" aria-label="Obras em andamento">
+        <div class="cab">
+          <h2>Obras em andamento</h2>
+          <a href="/sindico/obras">Todas as obras</a>
+        </div>
+        {emAndamento.length === 0 && <span class="sub">Nenhuma obra em andamento.</span>}
+        {emAndamento.map((o) => (
+          <a class="item" href={`/sindico/obras/${o.id}`} style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:2px">
+            <span class="titulo">{o.titulo}</span>
+            <EstimadoRealizado o={o} />
+          </a>
+        ))}
+      </section>
+
       <section class="cartao" aria-label="Síndicos ativos">
         <div class="cab">
           <h2>Síndicos ativos</h2>
@@ -225,6 +244,7 @@ sindico.route("/reembolsos", reembolsos);
 sindico.route("/pendencias", pendenciasRotas);
 sindico.route("/categorias", categoriasRotas);
 sindico.route("/fechamento", fechamento);
+sindico.route("/obras", obras);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {
