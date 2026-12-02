@@ -2,7 +2,19 @@ import { Hono } from "hono";
 import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
 import { lerUnidade, validarMorador, validarPagador } from "../domain/cadastro";
-import { alterarAtivo, incluirMorador, incluirPagador, listarCasas, listarPagadores, obterCasa, removerPagador } from "../dados/casas";
+import {
+  alterarAtivo,
+  alterarSindico,
+  incluirMorador,
+  incluirPagador,
+  listarCasas,
+  listarPagadores,
+  obterCasa,
+  removerPagador,
+  sindicosSemCasa,
+  vincularCasa,
+} from "../dados/casas";
+import { AVISO_ACCESS, AVISO_NOVO_SINDICO } from "../domain/sindicos";
 
 /** Cadastro de casas e moradores (montado em /sindico/casas; o acesso já é só do síndico). */
 export const casas = new Hono<Ambiente>();
@@ -50,7 +62,7 @@ casas.get("/:id", async (c) => {
   const casa = id ? await obterCasa(c.env.DB, id) : undefined;
   if (!casa) return c.notFound();
   const eu = c.get("usuario")!;
-  const pagadores = await listarPagadores(c.env.DB, casa.id);
+  const [pagadores, semCasa] = await Promise.all([listarPagadores(c.env.DB, casa.id), sindicosSemCasa(c.env.DB)]);
 
   return c.html(
     <Layout titulo={casa.identificacao} aba="painel">
@@ -65,28 +77,65 @@ casas.get("/:id", async (c) => {
         </div>
         {casa.moradores.length === 0 && <span class="sub">Nenhum morador cadastrado.</span>}
         {casa.moradores.map((m) => (
-          <div class={`linha${m.ativo ? "" : " inativo"}`}>
-            <div>
-              <span class="titulo">
-                {m.nome}
-                {m.perfil === "SINDICO" ? " · síndico" : ""}
-              </span>
-              <span class="pequeno">
-                {m.email}
-                {m.ativo ? "" : " · sem acesso"}
-              </span>
+          <div class="item" style="display:flex;flex-direction:column;gap:8px">
+            <div class={`linha${m.ativo ? "" : " inativo"}`}>
+              <div>
+                <span class="titulo">
+                  {m.nome} {m.sindico ? <span class="selo">síndico</span> : ""}
+                </span>
+                <span class="pequeno">
+                  {m.email}
+                  {m.ativo ? "" : " · sem acesso"}
+                </span>
+              </div>
+              {m.id !== eu.id && (
+                <form method="post" action={`/sindico/casas/${casa.id}/moradores/${m.id}/ativo`}>
+                  <input type="hidden" name="ativo" value={m.ativo ? "0" : "1"} />
+                  <button class="botao secundario" type="submit">
+                    {m.ativo ? "Desativar" : "Reativar"}
+                  </button>
+                </form>
+              )}
             </div>
-            {m.id !== eu.id && (
-              <form method="post" action={`/sindico/casas/${casa.id}/moradores/${m.id}/ativo`}>
-                <input type="hidden" name="ativo" value={m.ativo ? "0" : "1"} />
+            {m.ativo && !m.sindico ? (
+              <details>
+                <summary class="acao">Tornar síndico</summary>
+                <form class="campos" method="post" action={`/sindico/casas/${casa.id}/moradores/${m.id}/sindico`}>
+                  <input type="hidden" name="sindico" value="1" />
+                  <span class="pequeno">{AVISO_NOVO_SINDICO}</span>
+                  <label style="flex-direction:row;align-items:center;gap:8px">
+                    <input type="checkbox" name="confirmo" value="1" required />
+                    Confirmo que {m.nome} passa a ser síndico(a)
+                  </label>
+                  <button class="botao" type="submit">Tornar síndico</button>
+                </form>
+              </details>
+            ) : null}
+            {m.sindico ? (
+              <form method="post" action={`/sindico/casas/${casa.id}/moradores/${m.id}/sindico`}>
+                <input type="hidden" name="sindico" value="0" />
                 <button class="botao secundario" type="submit">
-                  {m.ativo ? "Desativar" : "Reativar"}
+                  {m.id === eu.id ? "Deixar de ser síndico" : "Remover papel de síndico"}
                 </button>
+                <span class="pequeno"> Continua morador(a) ativo(a) da casa.</span>
               </form>
-            )}
+            ) : null}
           </div>
         ))}
       </section>
+
+      {semCasa.length > 0 && (
+        <section class="cartao">
+          <h2>Síndico sem casa</h2>
+          <span class="pequeno">Todo síndico é morador. Se este síndico mora nesta casa, faça o vínculo.</span>
+          {semCasa.map((p) => (
+            <form class="linha" method="post" action={`/sindico/casas/${casa.id}/vincular/${p.id}`}>
+              <span class="titulo">{p.nome}</span>
+              <button class="botao secundario" type="submit">Vincular à {casa.identificacao}</button>
+            </form>
+          ))}
+        </section>
+      )}
 
       <section class="cartao" aria-labelledby="novo-morador">
         <h2 id="novo-morador">Incluir morador</h2>
@@ -99,13 +148,21 @@ casas.get("/:id", async (c) => {
             E-mail
             <input type="email" name="email" required maxlength={120} autocomplete="off" />
           </label>
+          <details>
+            <summary class="acao">Já entra como síndico</summary>
+            <span class="pequeno">{AVISO_NOVO_SINDICO}</span>
+            <label style="flex-direction:row;align-items:center;gap:8px">
+              <input type="checkbox" name="sindico" value="1" />
+              Confirmo: esta pessoa já entra como síndico(a)
+            </label>
+          </details>
           <button class="botao" type="submit">
             Incluir
           </button>
         </form>
         <div class="aviso info">
           Para o morador conseguir entrar, o e-mail também precisa estar na política do Cloudflare Access
-          (Zero Trust › Access › Applications › Policies › Emails).
+          (Zero Trust › Access › Applications › Policies › Emails). Vale também para o novo síndico.
         </div>
       </section>
 
@@ -157,9 +214,10 @@ casas.post("/:id/moradores", async (c) => {
   const v = validarMorador({ nome: form.nome, email: form.email });
   if (!v.ok) return c.redirect(voltar(`/${id}`, { erro: v.erro }), 303);
 
-  const r = await incluirMorador(c.env.DB, id, v.valor, c.get("usuario")!.id);
+  const sindico = form.sindico === "1";
+  const r = await incluirMorador(c.env.DB, id, v.valor, c.get("usuario")!.id, { sindico });
   if (!r.ok) return c.redirect(voltar(`/${id}`, { erro: `O e-mail ${v.valor.email} já está cadastrado.` }), 303);
-  return c.redirect(voltar(`/${id}`, { ok: `${v.valor.nome} incluído(a).` }), 303);
+  return c.redirect(voltar(`/${id}`, { ok: `${v.valor.nome} incluído(a)${sindico ? " como síndico(a)" : ""}.${sindico ? ` ${AVISO_ACCESS}` : ""}` }), 303);
 });
 
 casas.post("/:id/moradores/:morador/ativo", async (c) => {
@@ -173,6 +231,7 @@ casas.post("/:id/moradores/:morador/ativo", async (c) => {
   const r = await alterarAtivo(c.env.DB, moradorId, ativo, eu.id);
   if (!r) return c.notFound();
   const destino = r.unidadeId ? `/${r.unidadeId}` : "";
+  if (r.erro) return c.redirect(voltar(destino, { erro: r.erro }), 303);
   return c.redirect(voltar(destino, { ok: ativo ? "Acesso reativado." : "Acesso desativado." }), 303);
 });
 
@@ -195,4 +254,34 @@ casas.post("/:id/pagadores/:pagador/remover", async (c) => {
   const ok = await removerPagador(c.env.DB, id, pagadorId, c.get("usuario")!.id);
   if (!ok) return c.notFound();
   return c.redirect(voltar(`/${id}`, { ok: "Pagador removido." }), 303);
+});
+
+/** #53: tornar síndico (com confirmação) ou remover o papel (de outro síndico ou de si mesmo). */
+casas.post("/:id/moradores/:morador/sindico", async (c) => {
+  const id = lerUnidade(c.req.param("id"));
+  const alvo = Number(c.req.param("morador"));
+  if (!id || !Number.isInteger(alvo)) return c.notFound();
+  const form = await c.req.parseBody();
+  const sindico = form.sindico === "1";
+  if (sindico && form.confirmo !== "1") return c.redirect(voltar(`/${id}`, { erro: "Confirme a indicação do novo síndico." }), 303);
+  const eu = c.get("usuario")!;
+  const r = await alterarSindico(c.env.DB, alvo, sindico, eu.id);
+  const destino = r.unidadeId ? `/${r.unidadeId}` : `/${id}`;
+  if (!r.ok) return c.redirect(voltar(destino, { erro: r.erro }), 303);
+  // Quem deixou de ser síndico perde o painel: volta para a própria casa.
+  if (!sindico && alvo === eu.id) return c.redirect("/morador", 303);
+  return c.redirect(
+    voltar(destino, { ok: sindico ? `${r.nome} agora é síndico(a). ${AVISO_ACCESS}` : `${r.nome} deixou de ser síndico(a) e continua morador(a).` }),
+    303,
+  );
+});
+
+/** #53: vínculo à mão do síndico antigo sem casa. */
+casas.post("/:id/vincular/:morador", async (c) => {
+  const id = lerUnidade(c.req.param("id"));
+  const alvo = Number(c.req.param("morador"));
+  if (!id || !Number.isInteger(alvo)) return c.notFound();
+  const r = await vincularCasa(c.env.DB, alvo, id, c.get("usuario")!.id);
+  if (!r.ok) return c.redirect(voltar(`/${id}`, { erro: r.erro }), 303);
+  return c.redirect(voltar(`/${id}`, { ok: "Síndico vinculado à casa." }), 303);
 });

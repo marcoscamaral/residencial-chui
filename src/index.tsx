@@ -17,10 +17,10 @@ app.use("*", autenticar);
 // Identifica o usuário cadastrado; e-mail fora do cadastro não entra.
 app.use("*", async (c, next) => {
   const usuario = await c.env.DB.prepare(
-    "SELECT id, nome, perfil, unidade_id FROM usuario WHERE lower(email) = ?1 AND ativo = 1",
+    "SELECT id, nome, sindico, unidade_id FROM usuario WHERE lower(email) = ?1 AND ativo = 1",
   )
     .bind(c.get("email"))
-    .first<{ id: number; nome: string; perfil: "SINDICO" | "MORADOR"; unidade_id: number | null }>();
+    .first<{ id: number; nome: string; sindico: number; unidade_id: number | null }>();
   if (!usuario) {
     return c.html(
       <Layout titulo="Acesso">
@@ -30,14 +30,14 @@ app.use("*", async (c, next) => {
       403,
     );
   }
-  c.set("usuario", usuario);
+  c.set("usuario", { ...usuario, sindico: usuario.sindico === 1 });
   return next();
 });
 
 app.route("/sindico", sindico);
 app.route("/morador", morador);
 
-app.get("/", (c) => c.redirect(c.get("usuario")!.perfil === "SINDICO" ? "/sindico" : "/morador"));
+app.get("/", (c) => c.redirect(c.get("usuario")!.sindico ? "/sindico" : "/morador"));
 
 
 /** Agendamento diário (Cron Trigger): cria as contribuições do mês novo no dia 1 (RN01). */

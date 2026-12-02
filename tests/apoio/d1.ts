@@ -40,8 +40,7 @@ export interface D1DeTeste {
 }
 
 /** D1 de teste: migrations aplicadas; batch em transação (tudo ou nada), como o D1. */
-export function d1DeTeste(): D1DeTeste {
-  const sqlite = bancoDeTeste();
+export function d1DeTeste(sqlite = bancoDeTeste()): D1DeTeste {
   const db = {
     prepare: (sql: string) => new Comando(sqlite, sql),
     async batch(cmds: Comando[]) {
@@ -78,9 +77,18 @@ export function lancar(
   );
 }
 
-/** Usuário síndico de teste. */
-export function sindico(sqlite: DatabaseSync, unidade: number | null = 2): number {
+/** Usuário síndico de teste (morador da casa, com o papel de síndico, #53). */
+export function sindico(sqlite: DatabaseSync, unidade = 2, email = "sindico@teste.invalid", nome = "Síndico"): number {
   return Number(
-    sqlite.prepare("INSERT INTO usuario (email, nome, perfil, unidade_id) VALUES ('sindico@teste.invalid', 'Síndico', 'SINDICO', ?1)").run(unidade).lastInsertRowid,
+    sqlite
+      .prepare("INSERT INTO usuario (email, nome, perfil, unidade_id, sindico) VALUES (?1, ?2, 'MORADOR', ?3, 1)")
+      .run(email, nome, unidade).lastInsertRowid,
+  );
+}
+
+/** Morador comum de teste. */
+export function morador(sqlite: DatabaseSync, unidade: number, email: string, nome = "Morador"): number {
+  return Number(
+    sqlite.prepare("INSERT INTO usuario (email, nome, perfil, unidade_id) VALUES (?1, ?2, 'MORADOR', ?3)").run(email, nome, unidade).lastInsertRowid,
   );
 }

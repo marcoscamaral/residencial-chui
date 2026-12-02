@@ -13,7 +13,8 @@ export interface Bindings {
 
 export interface Variaveis {
   email: string;
-  usuario?: { id: number; nome: string; perfil: "SINDICO" | "MORADOR"; unidade_id: number | null };
+  /** sindico: papel a mais do morador (#53); unidade_id null só no síndico antigo ainda sem casa. */
+  usuario?: { id: number; nome: string; sindico: boolean; unidade_id: number | null };
 }
 
 export type Ambiente = { Bindings: Bindings; Variables: Variaveis };
