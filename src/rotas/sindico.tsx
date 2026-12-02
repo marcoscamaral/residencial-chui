@@ -20,6 +20,7 @@ import { pendenciasRotas } from "./pendencias";
 import { categorias as categoriasRotas } from "./categorias";
 import { fechamento } from "./fechamento";
 import { obras } from "./obras";
+import { relatorios } from "./relatorios";
 import { listarObras } from "../dados/obras";
 import { EstimadoRealizado } from "../web/obras";
 import { garantirContribuicoes } from "../dados/contribuicoes";
@@ -245,6 +246,7 @@ sindico.route("/pendencias", pendenciasRotas);
 sindico.route("/categorias", categoriasRotas);
 sindico.route("/fechamento", fechamento);
 sindico.route("/obras", obras);
+sindico.route("/relatorios", relatorios);
 
 /** Comprovante de um lançamento (arquivo privado no R2). */
 sindico.get("/comprovantes/:lancamento", async (c) => {
