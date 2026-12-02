@@ -1,3 +1,4 @@
+import { MOTIVO_HISTORICO } from "../domain/comprovantes";
 import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
 import { nomeDoSemestre } from "../domain/fechamento";
@@ -56,7 +57,23 @@ export async function pdfSemestral(r: RelatorioSemestral, geradoEm: string): Pro
     pdf.espaco(4);
     pdf.linha(["Maiores gastos do semestre", ""], { cabecalho: true, pesos: [5, 1] });
     for (const g of r.maioresGastos) {
-      pdf.linha([formatarData(g.data, true), g.descricao, g.categoria, `- ${formatarBRL(g.valor)}`], { tom: "despesa", pesos: [0.8, 2.6, 2, 1.2] });
+      const cat = g.semComprovante ? `${g.categoria} · sem comprovante` : g.categoria;
+      pdf.linha([formatarData(g.data, true), g.descricao, cat, `- ${formatarBRL(g.valor)}`], { tom: "despesa", pesos: [0.8, 2.6, 2, 1.2] });
+    }
+  }
+
+  // #54: nada fica escondido. Histórico em resumo (detalhe nos relatórios mensais); justificadas uma a uma.
+  if (r.semComprovante.length) {
+    pdf.secao("Despesas sem comprovante");
+    const historico = r.semComprovante.filter((d) => d.motivo === MOTIVO_HISTORICO);
+    if (historico.length) {
+      const total = historico.reduce((t, d) => t + d.valor, 0);
+      pdf.paragrafo(
+        `${historico.length} ${historico.length === 1 ? "despesa" : "despesas"} sem comprovante (${MOTIVO_HISTORICO.toLowerCase()}), somando ${formatarBRL(total)}. Cada uma aparece no relatório do mês.`,
+      );
+    }
+    for (const d of r.semComprovante.filter((x) => x.motivo !== MOTIVO_HISTORICO)) {
+      pdf.paragrafo(`${formatarData(d.data, true)} · ${d.descricao} · - ${formatarBRL(d.valor)} · Motivo: ${d.motivo}`);
     }
   }
 

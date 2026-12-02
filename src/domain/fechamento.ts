@@ -2,6 +2,7 @@ import type { Centavos } from "./dinheiro";
 import type { Competencia } from "./calendario";
 import { formatarBRL } from "./dinheiro";
 import { mesVizinho } from "./lancamentos";
+import { TEXTO_HISTORICO, TEXTO_LIMITE_VALOR, type ResumoSemComprovante } from "./comprovantes";
 
 /** Último dia do mês: "2026-02" → "2026-02-28". */
 export function ultimoDiaDoMes(c: Competencia): string {
@@ -14,7 +15,8 @@ export interface EntradaChecklist {
   /** null quando é o primeiro mês do sistema */
   anteriorFechado: boolean | null;
   pendentes: number;
-  semComprovante: number;
+  /** Despesas sem comprovante, por situação (#54). */
+  semComprovante: ResumoSemComprovante;
   extrato: { periodoFim: string; saldoExtrato: Centavos; saldoCalculado: Centavos } | null;
 }
 
@@ -57,15 +59,23 @@ export function checklistFechamento(e: EntradaChecklist): { itens: ItemChecklist
       ? { ok: true, texto: "Nenhuma linha a classificar" }
       : { ok: false, texto: `${e.pendentes} ${e.pendentes === 1 ? "linha" : "linhas"} a classificar`, acao: { texto: "Classificar", href: "/sindico/extrato/classificar" } },
   );
-  itens.push(
-    e.semComprovante === 0
-      ? { ok: true, texto: "Todas as despesas têm comprovante" }
-      : {
-          ok: false,
-          texto: `${e.semComprovante} ${e.semComprovante === 1 ? "despesa" : "despesas"} sem comprovante`,
-          acao: { texto: "Anexar", href: `/sindico/lancamentos/sem-comprovante?mes=${c}&voltar=${encodeURIComponent(`/sindico/fechamento?mes=${c}`)}` },
-        },
-  );
+  const sc = e.semComprovante;
+  const plural = (n: number) => (n === 1 ? "despesa" : "despesas");
+  const semComp = `/sindico/lancamentos/sem-comprovante?mes=${c}&voltar=${encodeURIComponent(`/sindico/fechamento?mes=${c}`)}`;
+  if (sc.falta + sc.aJustificar + sc.historico + sc.justificadas === 0) {
+    itens.push({ ok: true, texto: "Todas as despesas têm comprovante" });
+  }
+  if (sc.falta) itens.push({ ok: false, texto: `${sc.falta} ${plural(sc.falta)} sem comprovante`, acao: { texto: "Anexar", href: semComp } });
+  if (sc.aJustificar) {
+    itens.push({
+      ok: false,
+      texto: `${sc.aJustificar} ${plural(sc.aJustificar)} até ${TEXTO_LIMITE_VALOR} sem comprovante e sem justificativa`,
+      acao: { texto: "Justificar", href: semComp },
+    });
+  }
+  // Informativos (✔): dispensadas não bloqueiam (#54).
+  if (sc.historico) itens.push({ ok: true, texto: `${sc.historico} ${plural(sc.historico)} sem comprovante (${TEXTO_HISTORICO})` });
+  if (sc.justificadas) itens.push({ ok: true, texto: `${sc.justificadas} ${plural(sc.justificadas)} até ${TEXTO_LIMITE_VALOR} com justificativa` });
   return { itens, pode: itens.every((i) => i.ok) };
 }
 

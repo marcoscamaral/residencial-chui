@@ -1,6 +1,7 @@
 import type { Competencia } from "../domain/calendario";
 import { conciliar, planejarEstorno, planejarTrocaDeCategoria, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
 import { auditar } from "./auditoria";
+import { copiarJustificativa } from "./comprovantes";
 import { CONTA } from "./categorias";
 import { recalcularCasa, statementsDesfazer } from "./baixa";
 import { recalcularReembolsos } from "./reembolsos";
@@ -234,6 +235,7 @@ export async function trocarCategoria(
          SELECT (SELECT MAX(id) FROM lancamento), arquivo_path, content_type, nome_original, enviado_por FROM comprovante WHERE lancamento_id = ?1`,
       )
       .bind(id),
+    copiarJustificativa(db, id, "(SELECT MAX(id) FROM lancamento WHERE estorno_de_id IS NULL)"),
     auditar(db, { usuarioId, acao: "RECLASSIFICAR", entidade: "lancamento", antes: { id, categoria: l.categoria, descricao: l.descricao }, depois: { ...nova, descricao: plano.descricao } }),
   ];
   try {

@@ -5,7 +5,7 @@ const base = {
   competencia: "2026-06",
   anteriorFechado: true,
   pendentes: 0,
-  semComprovante: 0,
+  semComprovante: { falta: 0, aJustificar: 0, historico: 0, justificadas: 0 },
   extrato: { periodoFim: "2026-06-30", saldoExtrato: 416281, saldoCalculado: 416281 },
 };
 
@@ -27,7 +27,7 @@ describe("fechamento mensal (RN09)", () => {
   it("bloqueia: anterior aberto, pendências, sem comprovante, extrato parcial, diferença, sem extrato", () => {
     expect(checklistFechamento({ ...base, anteriorFechado: false }).pode).toBe(false);
     expect(checklistFechamento({ ...base, pendentes: 2 }).pode).toBe(false);
-    expect(checklistFechamento({ ...base, semComprovante: 1 }).pode).toBe(false);
+    expect(checklistFechamento({ ...base, semComprovante: { ...base.semComprovante, falta: 1 } }).pode).toBe(false);
     const parcial = checklistFechamento({ ...base, extrato: { ...base.extrato, periodoFim: "2026-06-28" } });
     expect(parcial.pode).toBe(false);
     expect(parcial.itens.find((i) => !i.ok)!.texto).toMatch(/28\/06\/2026/);
