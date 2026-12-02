@@ -23,6 +23,15 @@ export interface ExtratoOfx {
   /** Rendimento líquido informado no BALLIST (não vem como transação) */
   rendimento: Centavos;
   transacoes: TransacaoOfx[];
+  /** Saldo da aplicação (fundo de reserva), quando o arquivo traz (#57). O OFX atual da corrente não traz. */
+  saldoAplicacao: SaldoAplicacaoLido | null;
+}
+
+/** Saldo da aplicação lido do arquivo do banco (#57). */
+export interface SaldoAplicacaoLido {
+  /** AAAA-MM-DD */
+  data: string;
+  valor: Centavos;
 }
 
 /**
@@ -87,7 +96,43 @@ export function lerOfx(texto: string): ExtratoOfx {
     saldoFinal: paraCentavos(obrigatoria(ledger, "BALAMT")),
     rendimento,
     transacoes,
+    saldoAplicacao: lerSaldoAplicacao(texto),
   };
+}
+
+/** Nome de saldo que indica a aplicação (RDB, Caixinha…), e não o rendimento da conta corrente. */
+const NOME_APLICACAO = /\b(RDB|CAIXINHA|CAIXINHAS|APLICACAO|APLICACOES|INVESTIMENTO|INVESTIMENTOS|RESERVA|POUPANCA|CDB)\b/;
+
+function semAcento(t: string): string {
+  return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+}
+
+/**
+ * #57: procura o saldo da aplicação no arquivo do banco:
+ * - extrato de investimento (INVSTMTRS): soma de MKTVAL das posições (INVPOS), na data DTASOF/DTPRICEASOF;
+ * - saldo extra no BALLIST (BAL) cujo nome/descrição é de aplicação (RDB, Caixinha…), nunca o "RENDIMENTO LIQUIDO".
+ * Retorna null quando o arquivo não traz (caso do OFX atual da conta corrente do Nubank).
+ */
+export function lerSaldoAplicacao(texto: string): SaldoAplicacaoLido | null {
+  const inv = blocos(texto, "INVSTMTRS")[0];
+  if (inv !== undefined) {
+    const posicoes = blocos(inv, "INVPOS");
+    const valores = posicoes.map((b) => tag(b, "MKTVAL")).filter((v): v is string => !!v);
+    if (valores.length) {
+      const quando = tag(inv, "DTASOF") ?? posicoes.map((b) => tag(b, "DTPRICEASOF")).filter((d): d is string => !!d).sort().at(-1);
+      if (quando) return { data: data(quando), valor: valores.reduce((s, v) => s + paraCentavos(v), 0) };
+    }
+  }
+  const ledger = blocos(texto, "LEDGERBAL")[0] ?? "";
+  const lista = blocos(texto, "BANKTRANLIST")[0] ?? "";
+  for (const bal of blocos(texto, "BAL")) {
+    const nome = semAcento(`${tag(bal, "NAME") ?? ""} ${tag(bal, "DESC") ?? ""}`);
+    if (/RENDIMENTO/.test(nome) || !NOME_APLICACAO.test(nome)) continue;
+    const valor = tag(bal, "VALUE");
+    const quando = tag(bal, "DTASOF") ?? tag(ledger, "DTASOF") ?? tag(lista, "DTEND");
+    if (valor && quando) return { data: data(quando), valor: paraCentavos(valor) };
+  }
+  return null;
 }
 
 /**

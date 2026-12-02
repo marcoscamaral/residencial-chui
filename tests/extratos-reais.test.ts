@@ -26,6 +26,10 @@ describe("extratos reais (anonimizados)", () => {
     expect(extratos.at(-1)!.inicio).toBe("2026-11-01");
   });
 
+  it("o OFX da conta corrente não traz o saldo da aplicação (#57)", () => {
+    expect(extratos.every((e) => e.saldoAplicacao === null)).toBe(true);
+  });
+
   it("todo FITID é único", () => {
     const ids = extratos.flatMap((e) => e.transacoes.map((t) => t.fitid));
     expect(new Set(ids).size).toBe(ids.length);

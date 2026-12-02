@@ -21,7 +21,7 @@ import {
 } from "../dados/classificacao";
 import type { Sugestao } from "../domain/sugestao";
 import { resumirMemo } from "../domain/pix";
-import { contarPendentes, importarExtrato, lerArquivo, ultimasImportacoes, type ResultadoImportacao } from "../dados/extrato";
+import { contarPendentes, importarExtrato, importarPosicao, lerArquivo, ultimasImportacoes, type ResultadoImportacao } from "../dados/extrato";
 
 /** Extrato do banco (montado em /sindico/extrato; acesso só do síndico). */
 export const extrato = new Hono<Ambiente>();
@@ -89,6 +89,7 @@ extrato.post("/importar", async (c) => {
     const bytes = await f.arrayBuffer();
     const lido = lerArquivo({ nome: f.name, bytes });
     if (!lido.ok) resultados.push({ ok: false, nome: f.name, erro: lido.erro });
+    else if ("somentePosicao" in lido) resultados.push(await importarPosicao(c.env.DB, f.name, lido.somentePosicao, usuarioId));
     else lidos.push({ nome: f.name, bytes, extrato: lido.extrato });
   }
 
@@ -105,7 +106,17 @@ extrato.post("/importar", async (c) => {
       {enviados.length === 0 && <div class="aviso erro">Nenhum arquivo enviado.</div>}
       <div class="lista">
         {resultados.map((r) =>
-          r.ok ? (
+          r.ok && "somentePosicao" in r ? (
+            <section class="cartao">
+              <div class="cab">
+                <h2>Fundo de reserva</h2>
+                <span class="sub">{r.nome}</span>
+              </div>
+              <span class="sub">
+                Saldo da aplicação em {formatarData(r.somentePosicao.data)}: {formatarBRL(r.somentePosicao.valor)} · card do fundo atualizado
+              </span>
+            </section>
+          ) : r.ok ? (
             <section class="cartao">
               <div class="cab">
                 <h2>{nomeDaCompetencia(r.plano.competencia)}</h2>
@@ -122,6 +133,11 @@ extrato.post("/importar", async (c) => {
                 {r.plano.estornos.size ? ` · ${r.plano.estornos.size} de estorno do banco` : ""}
                 {r.plano.rendimento ? ` · rendimento ${formatarBRL(r.plano.rendimento)} lançado` : ""}
               </span>
+              {r.extrato.saldoAplicacao && (
+                <span class="sub">
+                  Saldo da aplicação em {formatarData(r.extrato.saldoAplicacao.data)}: {formatarBRL(r.extrato.saldoAplicacao.valor)} · card do fundo atualizado
+                </span>
+              )}
             </section>
           ) : (
             <div class="aviso erro" role="alert">
