@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
 import type { Ambiente } from "../types";
-import { Layout } from "../web/layout";
+import { Aviso, Layout } from "../web/layout";
+import { CartaoFundo } from "../web/fundo";
+import { informarPosicao, saldoFundoEmTela } from "../dados/fundo";
+import { lerValor } from "../domain/fechamento";
+import { validarPosicaoAvulsa } from "../domain/fundo";
 import { resumoPainel } from "../dados/painel";
-import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
+import { competenciaAtual, formatarData, hojeEmBrasilia, nomeDaCompetencia } from "../domain/calendario";
 import { formatarBRL } from "../domain/dinheiro";
 import { casas } from "./casas";
 import { extrato } from "./extrato";
@@ -39,13 +43,25 @@ sindico.use("*", async (c, next) => {
 // Formulários só são aceitos vindos do próprio sistema.
 sindico.use("*", csrf());
 
+/** #57: posição avulsa do fundo de reserva (não gera lançamento). */
+sindico.post("/fundo", async (c) => {
+  const form = await c.req.parseBody();
+  const valor = lerValor(String(form.valor ?? ""));
+  const data = String(form.data ?? "");
+  const v = validarPosicaoAvulsa({ data, valor, hoje: hojeEmBrasilia() });
+  if (!v.ok) return c.redirect(`/sindico?erro=${encodeURIComponent(v.erro)}`, 303);
+  await informarPosicao(c.env.DB, { data, valor: valor!, usuarioId: c.get("usuario")!.id });
+  return c.redirect(`/sindico?ok=${encodeURIComponent(`Saldo do fundo em ${formatarData(data)} gravado: ${formatarBRL(valor!)}.`)}`, 303);
+});
+
 sindico.get("/", async (c) => {
   const competencia = competenciaAtual();
   await garantirContribuicoes(c.env.DB, competencia);
-  const [r, pendentes, concs] = await Promise.all([
+  const [r, pendentes, concs, fundo] = await Promise.all([
     resumoPainel(c.env.DB, competencia),
     contarPendentes(c.env.DB),
     conciliacoes(c.env.DB),
+    saldoFundoEmTela(c.env.DB, hojeEmBrasilia()),
   ]);
   const comDiferenca = concs.filter((m) => m.diferenca !== 0);
   const nomeMes = nomeDaCompetencia(competencia);
@@ -87,6 +103,28 @@ sindico.get("/", async (c) => {
           {r.atualizadoEm ? `Último lançamento em ${formatarData(r.atualizadoEm)}` : "Nenhum extrato importado ainda"}
         </span>
       </section>
+
+      <CartaoFundo saldo={fundo}>
+        <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+        <details>
+          <summary class="acao">Atualizar saldo do fundo</summary>
+          <form class="campos" method="post" action="/sindico/fundo" onsubmit="this.querySelector('[type=submit]').disabled = true">
+            <label>
+              Saldo da aplicação (R$)
+              <input type="text" name="valor" inputmode="decimal" required placeholder="10.523,45" />
+            </label>
+            <label>
+              Data do saldo
+              <input type="date" name="data" required value={hojeEmBrasilia()} max={hojeEmBrasilia()} />
+            </label>
+            <span class="pequeno">
+              Só atualiza o card; não gera lançamento. O rendimento continua sendo lançado no fechamento do mês. Saldo com data do mês corrente
+              passa a valer no mês seguinte.
+            </span>
+            <button class="botao secundario" type="submit">Gravar saldo</button>
+          </form>
+        </details>
+      </CartaoFundo>
 
       <div class="grade2">
         <section class="indicador">

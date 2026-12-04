@@ -1,9 +1,11 @@
+import { CartaoFundo } from "../web/fundo";
+import { saldoFundoEmTela } from "../dados/fundo";
 import { Hono } from "hono";
 import { raw } from "hono/html";
 import type { Ambiente } from "../types";
 import { Layout } from "../web/layout";
 import { formatarBRL } from "../domain/dinheiro";
-import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/calendario";
+import { competenciaAtual, formatarData, hojeEmBrasilia, nomeDaCompetencia } from "../domain/calendario";
 import { faixasDeMeses } from "../domain/pendencias";
 import { lerUnidade } from "../domain/cadastro";
 import { nomeDoSemestre, ultimoDiaDoMes } from "../domain/fechamento";
@@ -70,7 +72,11 @@ morador.get("/", async (c) => {
   const casa = c.get("casa");
   const atual = competenciaAtual();
   await garantirContribuicoes(c.env.DB, atual);
-  const [[minha], publicados] = await Promise.all([pendencias(c.env.DB, atual, casa), mesesPublicados(c.env.DB)]);
+  const [[minha], publicados, fundo] = await Promise.all([
+    pendencias(c.env.DB, atual, casa),
+    mesesPublicados(c.env.DB),
+    saldoFundoEmTela(c.env.DB, hojeEmBrasilia()),
+  ]);
   const ultimo = publicados[0];
   const [resumo, gastos] = ultimo ? await Promise.all([resumoPublicado(c.env.DB, ultimo), despesasPorCategoria(c.env.DB, ultimo)]) : [undefined, []];
   const mesAtualAberto = minha!.meses.find((m) => m.competencia === atual);
@@ -129,6 +135,8 @@ morador.get("/", async (c) => {
           </>
         )}
       </section>
+
+      <CartaoFundo saldo={fundo} />
 
       {resumo ? (
         <>

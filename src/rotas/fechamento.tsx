@@ -1,3 +1,4 @@
+import { saldoSugeridoNoFechamento } from "../dados/fundo";
 import { Hono } from "hono";
 import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
@@ -109,6 +110,8 @@ fechamento.get("/", async (c) => {
   }
   const mes = meses.find((m) => m.competencia === competencia)!;
   const p = mes.status === "ABERTA" ? await previaFechamento(c.env.DB, competencia, meses) : undefined;
+  // #57: saldo do último dia lido do extrato do banco (ou informado) pré-preenche o campo; o síndico só confirma.
+  const sugerido = p ? await saldoSugeridoNoFechamento(c.env.DB, competencia) : null;
   const nomeMes = nomeDaCompetencia(competencia);
   const mesCurto = nomeMes.split(" ")[0]!.toLowerCase();
 
@@ -184,8 +187,14 @@ fechamento.get("/", async (c) => {
               <h2>Fundo de reserva</h2>
               <label>
                 Saldo da aplicação em {formatarData(ultimoDiaDoMes(competencia))} (R$)
-                <input type="text" name="saldo_aplicacao" inputmode="decimal" required value={reais(p!.saldoAplicacaoCalculado)} />
+                <input type="text" name="saldo_aplicacao" inputmode="decimal" required value={reais(sugerido?.valor ?? p!.saldoAplicacaoCalculado)} />
               </label>
+              {sugerido && (
+                <span class="pequeno receita">
+                  Preenchido com o saldo {sugerido.origem === "EXTRATO" ? "lido do extrato do banco" : "informado no painel"} em{" "}
+                  {formatarData(ultimoDiaDoMes(competencia))}. Confira e confirme.
+                </span>
+              )}
               <span class="pequeno">
                 Confira no app do banco. O rendimento do mês é a diferença para {formatarBRL(p!.saldoAplicacaoCalculado)} (saldo anterior{" "}
                 {formatarBRL(p!.saldoAplicacaoAnterior)}

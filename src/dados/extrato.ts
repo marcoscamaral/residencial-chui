@@ -1,4 +1,5 @@
-import { lerOfx, type ExtratoOfx } from "../domain/ofx";
+import { lerOfx, lerSaldoAplicacao, type ExtratoOfx, type SaldoAplicacaoLido } from "../domain/ofx";
+import { statementPosicao } from "./fundo";
 import { planejarImportacao, validarExtrato, type PlanoImportacao } from "../domain/importacao";
 import { auditar } from "./auditoria";
 import { CATEGORIA, CONTA, listarCategorias } from "./categorias";
@@ -15,19 +16,28 @@ export interface ArquivoRecebido {
 
 export type ResultadoImportacao =
   | { ok: true; nome: string; extrato: ExtratoOfx; plano: PlanoImportacao; automaticas: number; aClassificar: number }
+  | { ok: true; nome: string; somentePosicao: SaldoAplicacaoLido }
   | { ok: false; nome: string; erro: string };
 
 /** Lê o arquivo enviado. O Nubank exporta em UTF-8; arquivos antigos podem vir em Latin-1. */
-export function lerArquivo(a: ArquivoRecebido): { ok: true; extrato: ExtratoOfx } | { ok: false; erro: string } {
+export function lerArquivo(
+  a: ArquivoRecebido,
+): { ok: true; extrato: ExtratoOfx } | { ok: true; somentePosicao: SaldoAplicacaoLido } | { ok: false; erro: string } {
   let texto: string;
   try {
     texto = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(a.bytes);
   } catch {
     texto = new TextDecoder("windows-1252").decode(a.bytes);
   }
+  texto = texto.replace(/^\uFEFF/, "");
   try {
-    return { ok: true, extrato: lerOfx(texto.replace(/^﻿/, "")) };
+    return { ok: true, extrato: lerOfx(texto) };
   } catch (e) {
+    // #57: extrato só da aplicação (RDB/Caixinha), sem transações da conta corrente → só a posição do fundo.
+    if (!/<BANKTRANLIST>/i.test(texto)) {
+      const posicao = lerSaldoAplicacao(texto);
+      if (posicao) return { ok: true, somentePosicao: posicao };
+    }
     return { ok: false, erro: `Não é um extrato OFX válido (${e instanceof Error ? e.message : String(e)}).` };
   }
 }
@@ -188,9 +198,14 @@ export async function importarExtrato(
         aClassificar,
         rendimento: plano.rendimento,
         saldoFinal: extrato.saldoFinal,
+        saldoAplicacao: extrato.saldoAplicacao,
       },
     }),
   );
+  // #57: o arquivo trouxe o saldo da aplicação → atualiza o card do fundo sozinho.
+  if (extrato.saldoAplicacao) {
+    stmts.push(statementPosicao(db, { ...extrato.saldoAplicacao, origem: "EXTRATO", usuarioId, importacaoIdSql: ID_IMPORTACAO }));
+  }
 
   await db.batch(stmts);
   return { ok: true, nome: arquivo.nome, extrato, plano, automaticas, aClassificar };
@@ -220,4 +235,13 @@ export async function ultimasImportacoes(db: D1Database, limite = 6): Promise<Im
     .bind(limite)
     .all<ImportacaoResumo>();
   return r.results;
+}
+
+/** #57: arquivo só da aplicação: grava a posição do fundo (origem extrato do banco) e audita. */
+export async function importarPosicao(db: D1Database, nome: string, posicao: SaldoAplicacaoLido, usuarioId: number): Promise<ResultadoImportacao> {
+  await db.batch([
+    statementPosicao(db, { ...posicao, origem: "EXTRATO", usuarioId }),
+    auditar(db, { usuarioId, acao: "IMPORTAR_SALDO_FUNDO", entidade: "posicao_aplicacao", depois: { arquivo: nome, ...posicao } }),
+  ]);
+  return { ok: true, nome, somentePosicao: posicao };
 }
