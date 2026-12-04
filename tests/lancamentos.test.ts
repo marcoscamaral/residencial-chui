@@ -80,9 +80,9 @@ describe("troca de categoria de lançamento manual", () => {
     { nome: "Outras receitas", tipo: "RECEITA" as const },
   ];
   it("troca categoria e descrição de despesa", () => {
-    expect(planejarTrocaDeCategoria(manual, { categoria: "Manutenção e reparos", descricao: " Portão " }, cats, "Limpeza")).toEqual({ ok: true, descricao: "Portão" });
+    expect(planejarTrocaDeCategoria(manual, { categoria: "Manutenção e reparos", descricao: " Portão " }, cats, "Limpeza")).toEqual({ ok: true, descricao: "Portão", tipo: "DESPESA" });
   });
-  it("recusa tipo diferente, nada mudou, extrato e estornado", () => {
+  it("recusa sinal incompatível com o tipo novo, nada mudou, extrato e estornado", () => {
     expect(planejarTrocaDeCategoria(manual, { categoria: "Outras receitas", descricao: "" }, cats, "Limpeza")).toMatchObject({ ok: false });
     expect(planejarTrocaDeCategoria(manual, { categoria: "Limpeza", descricao: "Limpeza" }, cats, "Limpeza")).toMatchObject({ ok: false, erro: "Nada mudou." });
     expect(planejarTrocaDeCategoria(base, { categoria: "Manutenção e reparos", descricao: "" }, cats, "Limpeza")).toMatchObject({ ok: false });
