@@ -16,6 +16,18 @@ import {
   semestresDoSistema,
 } from "../dados/fechamento";
 import { mesesPublicados, publicarAte } from "../dados/morador";
+import { planejarReabertura, MOTIVO_MAX, MOTIVO_MIN } from "../domain/reabertura";
+import {
+  pdfVersaoAnterior,
+  pdfVersaoSemestre,
+  reaberturaPendente,
+  reabrirMes,
+  reabrirSemestre,
+  versoesDoMes,
+  versoesDoSemestre,
+  type VersaoAnterior,
+  type VersaoSemestre,
+} from "../dados/reabertura";
 
 /** Fechamento mensal (montado em /sindico/fechamento). */
 export const fechamento = new Hono<Ambiente>();
@@ -35,6 +47,63 @@ function Icone(props: { ok: boolean }) {
   );
 }
 
+/** Campo de motivo + confirmação, comum à reabertura do mês e do semestre (#67). */
+function CamposReabertura(props: { confirmacao: string; botao: string }) {
+  return (
+    <>
+      <label>
+        Motivo da reabertura
+        <textarea name="motivo" required minlength={MOTIVO_MIN} maxlength={MOTIVO_MAX} rows={3} placeholder="Ex.: despesa de material lançada como manutenção" />
+      </label>
+      <label style="flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;min-height:44px">
+        <input type="checkbox" name="confirmo" value="1" required style="width:20px;height:20px;accent-color:#1F6F54;flex:none" />
+        <span style="font-size:14px;line-height:1.4">{props.confirmacao}</span>
+      </label>
+      <button class="botao secundario" type="submit">{props.botao}</button>
+    </>
+  );
+}
+
+function VersoesMes(props: { competencia: string; versoes: VersaoAnterior[] }) {
+  if (!props.versoes.length) return null;
+  return (
+    <section class="cartao">
+      <h2>Versões anteriores</h2>
+      {props.versoes.map((v) => (
+        <div class="linha">
+          <div>
+            <span class="titulo">Versão {v.versao}{v.fechadaEm ? ` · fechada em ${formatarData(v.fechadaEm)}` : ""}</span>
+            <span class="pequeno">
+              Reaberta em {formatarData(v.reabertaEm)} · {v.estavaPublicada ? "estava publicada" : "não publicada"} · motivo: {v.motivo}
+            </span>
+          </div>
+          {v.pdf && (
+            <a class="acao" href={`/sindico/fechamento/${props.competencia}/versao/${v.id}/pdf`} target="_blank" rel="noopener">PDF</a>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function VersoesSemestre(props: { semestre: string; versoes: VersaoSemestre[] }) {
+  if (!props.versoes.length) return null;
+  return (
+    <span class="pequeno">
+      Versões anteriores:{" "}
+      {props.versoes.map((v, i) => (
+        <>
+          {i > 0 && " · "}
+          <a class="acao" href={`/sindico/fechamento/semestre/${props.semestre}/versao/${v.id}/pdf`} target="_blank" rel="noopener">
+            gerada em {formatarData(v.geradoEm)}
+          </a>{" "}
+          (reaberta em {formatarData(v.reabertaEm)}: {v.motivo})
+        </>
+      ))}
+    </span>
+  );
+}
+
 fechamento.get("/", async (c) => {
   const meses = await mesesDoSistema(c.env.DB);
   const proximo = proximoAFechar(meses);
@@ -42,6 +111,7 @@ fechamento.get("/", async (c) => {
   const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : proximo;
   const fechados = meses.filter((m) => m.status === "FECHADA").reverse();
   const semestres = (await semestresDoSistema(c.env.DB, meses)).reverse();
+  const versoesSem = new Map(await Promise.all(semestres.map(async (x) => [x.semestre, await versoesDoSemestre(c.env.DB, x.semestre)] as const)));
   const publicados = new Set(await mesesPublicados(c.env.DB));
   const naoPublicados = meses.filter((m) => m.status === "FECHADA" && !publicados.has(m.competencia));
   const SecaoPublicacao = () =>
@@ -76,21 +146,36 @@ fechamento.get("/", async (c) => {
       <section class="cartao">
         <h2>Semestres</h2>
         {semestres.map((s) => (
-          <div class="linha">
-            <div>
-              <span class="titulo">{nomeDoSemestre(s.semestre)}</span>
-              <span class="pequeno">
-                {s.geradoEm ? `Gerado em ${formatarData(s.geradoEm)}` : `${s.fechados} de ${s.existentes} meses fechados`}
-              </span>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div class="linha">
+              <div>
+                <span class="titulo">{nomeDoSemestre(s.semestre)}</span>
+                <span class="pequeno">
+                  {s.geradoEm ? `Gerado em ${formatarData(s.geradoEm)}` : `${s.fechados} de ${s.existentes} meses fechados`}
+                </span>
+              </div>
+              {s.geradoEm ? (
+                <a class="acao" href={`/sindico/fechamento/semestre/${s.semestre}/pdf`} target="_blank" rel="noopener">PDF</a>
+              ) : s.pronto ? (
+                <form method="post" action={`/sindico/fechamento/semestre/${s.semestre}`}>
+                  <button class="botao secundario" type="submit">Gerar PDF</button>
+                </form>
+              ) : (
+                <span class="pequeno">aguardando</span>
+              )}
             </div>
-            {s.geradoEm ? (
-              <a class="acao" href={`/sindico/fechamento/semestre/${s.semestre}/pdf`} target="_blank" rel="noopener">PDF</a>
-            ) : s.pronto ? (
-              <form method="post" action={`/sindico/fechamento/semestre/${s.semestre}`}>
-                <button class="botao secundario" type="submit">Gerar PDF</button>
-              </form>
-            ) : (
-              <span class="pequeno">aguardando</span>
+            <VersoesSemestre semestre={s.semestre} versoes={versoesSem.get(s.semestre) ?? []} />
+            {s.geradoEm && (
+              <details>
+                <summary class="acao" style="cursor:pointer;font-size:13px">Reabrir semestre para correção</summary>
+                <form class="campos" method="post" action={`/sindico/fechamento/semestre/${s.semestre}/reabrir`} onsubmit="this.querySelector('[type=submit]').disabled = true">
+                  <span class="pequeno">
+                    O PDF atual fica guardado como versão anterior. Depois de reaberto, os meses do semestre podem ser reabertos; o PDF é
+                    gerado de novo quando todos estiverem fechados.
+                  </span>
+                  <CamposReabertura confirmacao="Entendi: o semestre volta a ser gerado depois da correção." botao="Reabrir semestre" />
+                </form>
+              </details>
             )}
           </div>
         ))}
@@ -112,6 +197,12 @@ fechamento.get("/", async (c) => {
   const p = mes.status === "ABERTA" ? await previaFechamento(c.env.DB, competencia, meses) : undefined;
   // #57: saldo do último dia lido do extrato do banco (ou informado) pré-preenche o campo; o síndico só confirma.
   const sugerido = p ? await saldoSugeridoNoFechamento(c.env.DB, competencia) : null;
+  const versoes = await versoesDoMes(c.env.DB, competencia);
+  const pendente = mes.status === "ABERTA" ? await reaberturaPendente(c.env.DB, competencia) : null;
+  const planoReabrir =
+    mes.status === "FECHADA"
+      ? planejarReabertura(meses, competencia, semestres.filter((x) => x.geradoEm).map((x) => x.semestre))
+      : null;
   const nomeMes = nomeDaCompetencia(competencia);
   const mesCurto = nomeMes.split(" ")[0]!.toLowerCase();
 
@@ -129,12 +220,43 @@ fechamento.get("/", async (c) => {
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 
       {mes.status === "FECHADA" ? (
-        <section class="cartao">
-          <span class="sub">Fechado em {formatarData(mes.fechadaEm ?? "")}. Um mês fechado não muda mais.</span>
-          <a class="botao" href={`/sindico/fechamento/${competencia}/pdf`} target="_blank" rel="noopener">Abrir PDF</a>
-        </section>
+        <>
+          <section class="cartao">
+            <span class="sub">Fechado em {formatarData(mes.fechadaEm ?? "")}. Para corrigir, reabra o mês: o PDF atual fica guardado.</span>
+            <a class="botao" href={`/sindico/fechamento/${competencia}/pdf`} target="_blank" rel="noopener">Abrir PDF</a>
+          </section>
+          <section class="cartao">
+            <h2>Reabrir para correção</h2>
+            {planoReabrir && !planoReabrir.ok ? (
+              <div class="aviso info">{planoReabrir.erro}</div>
+            ) : (
+              <form class="campos" method="post" action={`/sindico/fechamento/${competencia}/reabrir`} onsubmit="this.querySelector('[type=submit]').disabled = true">
+                <span class="pequeno">
+                  {planoReabrir && planoReabrir.ok && planoReabrir.meses.length > 1
+                    ? `O saldo inicial de cada mês depende do anterior: reabrem juntos ${planoReabrir.meses
+                        .slice()
+                        .reverse()
+                        .map((m) => nomeDaCompetencia(m))
+                        .join(", ")}.`
+                    : `Só ${nomeDaCompetencia(competencia)} reabre.`}{" "}
+                  Lançamentos, classificação e estornos voltam a valer na data original. Mês publicado: os moradores continuam vendo a versão
+                  publicada, com o aviso "em correção", até você fechar e publicar de novo.
+                </span>
+                <CamposReabertura confirmacao="Entendi: o mês sai do fechamento e precisa ser fechado e publicado de novo." botao={`Reabrir ${mesCurto}`} />
+              </form>
+            )}
+          </section>
+        </>
       ) : (
         <>
+          {pendente && (
+            <div class="aviso info">
+              Mês reaberto em {formatarData(pendente.reaberta_em)}
+              {pendente.pedida_em !== competencia ? ` (junto com ${nomeDaCompetencia(pendente.pedida_em)})` : ""}. Motivo: {pendente.motivo}.
+              {pendente.estava_publicada ? " Os moradores continuam vendo a versão publicada até você fechar e publicar de novo." : ""} Ao fechar, sai um
+              PDF novo; a versão anterior fica guardada.
+            </div>
+          )}
           <section class="cartao">
             <h2>Resumo do mês (conta corrente)</h2>
             <div class="linha"><span class="sub">Saldo inicial</span><span>{formatarBRL(p!.saldoInicialCorrente)}</span></div>
@@ -211,7 +333,7 @@ fechamento.get("/", async (c) => {
             </section>
 
             <div class="aviso info">
-              Depois de fechado, {mesCurto} não pode mais ser alterado. Correções entram como estorno no próximo mês aberto.
+              Depois de fechado, {mesCurto} só muda se for reaberto, com motivo registrado e o PDF anterior guardado.
             </div>
             <button class="botao largo" type="submit" disabled={!p!.pode} style={p!.pode ? "" : "background:#DDE1DB;color:#56615B;cursor:not-allowed"}>
               Fechar {mesCurto} e gerar PDF
@@ -220,6 +342,7 @@ fechamento.get("/", async (c) => {
         </>
       )}
 
+      <VersoesMes competencia={competencia} versoes={versoes} />
       <SecaoPublicacao />
       <SecaoSemestres />
 
@@ -258,6 +381,46 @@ fechamento.post("/:mes{[0-9]{4}-[0-9]{2}}", async (c) => {
     )}`,
     303,
   );
+});
+
+fechamento.post("/:mes{[0-9]{4}-[0-9]{2}}/reabrir", async (c) => {
+  const competencia = c.req.param("mes");
+  const form = await c.req.parseBody();
+  const volta = (k: string, m: string, mes = competencia) => c.redirect(`/sindico/fechamento?mes=${mes}&${k}=${encodeURIComponent(m)}`, 303);
+  if (form.confirmo !== "1") return volta("erro", "Confirme a reabertura.");
+  const r = await reabrirMes(c.env.DB, competencia, String(form.motivo ?? ""), c.get("usuario")!.id);
+  if (!r.ok) return volta("erro", r.erro);
+  const nomes = r.meses.slice().reverse().map((m) => nomeDaCompetencia(m));
+  return volta("ok", `${nomes.join(", ")} ${nomes.length === 1 ? "reaberto" : "reabertos"} para correção.`, r.meses[r.meses.length - 1]);
+});
+
+fechamento.post("/semestre/:periodo/reabrir", async (c) => {
+  const periodo = c.req.param("periodo");
+  if (!/^\d{4}-[12]$/.test(periodo)) return c.notFound();
+  const form = await c.req.parseBody();
+  const volta = (k: string, m: string) => c.redirect(`/sindico/fechamento?${k}=${encodeURIComponent(m)}`, 303);
+  if (form.confirmo !== "1") return volta("erro", "Confirme a reabertura.");
+  const r = await reabrirSemestre(c.env.DB, periodo, String(form.motivo ?? ""), c.get("usuario")!.id);
+  return volta(r.ok ? "ok" : "erro", r.ok ? `${nomeDoSemestre(periodo)} reaberto. O PDF anterior ficou guardado.` : r.erro);
+});
+
+const pdf = (obj: R2ObjectBody, nome: string) =>
+  new Response(obj.body, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${nome}"`, "Cache-Control": "private, max-age=3600" },
+  });
+
+fechamento.get("/:mes{[0-9]{4}-[0-9]{2}}/versao/:id{[0-9]+}/pdf", async (c) => {
+  const mes = c.req.param("mes");
+  const id = Number(c.req.param("id"));
+  const obj = await pdfVersaoAnterior(c.env, mes, id, false);
+  return obj ? pdf(obj, `prestacao-de-contas-${mes}-versao-anterior-${id}.pdf`) : c.notFound();
+});
+
+fechamento.get("/semestre/:periodo/versao/:id{[0-9]+}/pdf", async (c) => {
+  const periodo = c.req.param("periodo");
+  const id = Number(c.req.param("id"));
+  const obj = await pdfVersaoSemestre(c.env, periodo, id, false);
+  return obj ? pdf(obj, `prestacao-de-contas-semestre-${periodo}-versao-anterior-${id}.pdf`) : c.notFound();
 });
 
 fechamento.post("/publicar", async (c) => {
