@@ -1,6 +1,6 @@
 import type { Centavos } from "./dinheiro";
 import type { Competencia } from "./calendario";
-import type { TipoLancamento } from "./classificacao";
+import { CATEGORIA_CONTRIBUICAO, CATEGORIAS_ESPECIAIS, CONTRAPARTIDA, type TipoLancamento } from "./classificacao";
 
 export interface LancamentoBase {
   id: number;
@@ -98,20 +98,34 @@ export function mesVizinho(c: Competencia, passo: 1 | -1): Competencia {
 /**
  * Reclassificação de lançamento manual (ex.: despesa paga por morador): troca categoria e descrição,
  * mantendo conta, valor, data e casa. Gera o estorno do original e o lançamento novo (RN08).
+ * #68: a categoria pode ser de outro tipo (ex.: despesa lançada por engano como movimentação), desde que
+ * o sinal combine (receita entra, despesa sai) e a categoria não tenha fluxo próprio (contribuição,
+ * reembolso, contrapartida em outra conta).
  */
 export function planejarTrocaDeCategoria(
   alvo: LancamentoBase,
   nova: { categoria: string; descricao: string },
   categorias: { nome: string; tipo: TipoLancamento }[],
   categoriaAtual: string,
-): { ok: true; descricao: string } | { ok: false; erro: string } {
+  opcoes: { temReembolso?: boolean } = {},
+): { ok: true; descricao: string; tipo: TipoLancamento } | { ok: false; erro: string } {
   if (alvo.linhaExtratoId !== null) return { ok: false, erro: "Lançamento do extrato: use Reclassificar." };
   if (alvo.estornoDeId !== null || alvo.estornado) return { ok: false, erro: "Lançamento estornado não pode ser reclassificado." };
   if (alvo.origem === "SISTEMA") return { ok: false, erro: "Lançamento automático não pode ser reclassificado." };
-  if (alvo.tipo === "MOVIMENTACAO") return { ok: false, erro: "Movimentação não pode trocar de categoria." };
+  if (CATEGORIAS_ESPECIAIS.has(categoriaAtual) || CONTRAPARTIDA[categoriaAtual] !== undefined || categoriaAtual === CATEGORIA_CONTRIBUICAO) {
+    return { ok: false, erro: "Este lançamento tem fluxo próprio (contribuição, reembolso ou contrapartida): corrija pelo estorno." };
+  }
   const cat = categorias.find((k) => k.nome === nova.categoria);
-  if (!cat || cat.tipo !== alvo.tipo) return { ok: false, erro: `Escolha uma categoria de ${alvo.tipo === "DESPESA" ? "despesa" : "receita"}.` };
+  if (!cat) return { ok: false, erro: "Escolha uma categoria." };
+  if (CATEGORIAS_ESPECIAIS.has(cat.nome) || CONTRAPARTIDA[cat.nome] !== undefined || cat.nome === CATEGORIA_CONTRIBUICAO) {
+    return { ok: false, erro: `"${cat.nome}" tem fluxo próprio e não entra por reclassificação.` };
+  }
+  if (cat.tipo !== alvo.tipo) {
+    if (cat.tipo === "RECEITA" && alvo.valor <= 0) return { ok: false, erro: "Receita precisa ser uma entrada (valor positivo)." };
+    if (cat.tipo === "DESPESA" && alvo.valor >= 0) return { ok: false, erro: "Despesa precisa ser uma saída (valor negativo)." };
+    if (opcoes.temReembolso) return { ok: false, erro: "Despesa paga por morador (com reembolso) não muda de tipo." };
+  }
   const descricao = (nova.descricao.replace(/\s+/g, " ").trim() || cat.nome).slice(0, 80);
   if (cat.nome === categoriaAtual && descricao === alvo.descricao) return { ok: false, erro: "Nada mudou." };
-  return { ok: true, descricao };
+  return { ok: true, descricao, tipo: cat.tipo };
 }

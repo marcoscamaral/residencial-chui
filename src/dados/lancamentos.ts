@@ -190,30 +190,36 @@ export function eJaEstornado(e: unknown): boolean {
   return String((e as Error)?.message ?? e).includes("Lançamento já estornado");
 }
 
-/** Troca categoria e descrição de um lançamento manual: estorno + novo; reembolso e comprovante seguem o novo. */
-export async function trocarCategoria(
+/**
+ * Statements da troca de categoria (e, #68, de tipo) de um lançamento manual: estorno + novo; reembolso,
+ * comprovante, justificativa e obra seguem o novo. Data: a original com o mês aberto (inclusive mês reaberto, #67);
+ * a de hoje com o mês fechado. Usado na tela do lançamento e no lote (#68).
+ */
+export async function statementsTrocarCategoria(
   db: D1Database,
   id: number,
   nova: { categoria: string; descricao: string },
   usuarioId: number,
   hoje: string,
-): Promise<{ ok: true; novoId: number } | { ok: false; erro: string }> {
+): Promise<{ ok: true; stmts: D1PreparedStatement[]; tipo: string } | { ok: false; erro: string }> {
   const dados = await obterLancamento(db, id);
   if (!dados) return { ok: false, erro: "Lançamento não encontrado." };
   const l = dados.lancamento;
-  const [categorias, fechado, comp] = await db.batch([
+  const [categorias, fechado, comp, reemb] = await db.batch([
     db.prepare("SELECT nome, tipo FROM categoria WHERE ativa = 1"),
     db.prepare("SELECT 1 FROM competencia WHERE ano_mes = ?1 AND status = 'FECHADA'").bind(l.data.slice(0, 7)),
     db.prepare("SELECT 1 FROM baixa WHERE lancamento_compensacao_id = ?1").bind(id),
+    db.prepare("SELECT 1 FROM reembolso WHERE lancamento_despesa_id = ?1").bind(id),
   ]);
   if (comp!.results.length) return { ok: false, erro: "Este lançamento é o abatimento de uma baixa: desfaça a baixa em Cobranças." };
-  const plano = planejarTrocaDeCategoria(l, nova, categorias!.results as never, l.categoria);
+  const plano = planejarTrocaDeCategoria(l, nova, categorias!.results as never, l.categoria, { temReembolso: reemb!.results.length > 0 });
   if (!plano.ok) return plano;
   const data = fechado!.results.length ? hoje : l.data;
+  const ehDespesa = plano.tipo === "DESPESA";
 
   // Sem "se ainda não estornado" de propósito: no clique duplo, a trava lancamento_estorno_unico (0012)
   // recusa o segundo estorno e o D1 desfaz o batch inteiro (nada de comprovante ou auditoria em dobro).
-  const lote = [
+  const stmts = [
     db
       .prepare(
         `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
@@ -224,11 +230,11 @@ export async function trocarCategoria(
     db
       .prepare(
         `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, criado_por, unidade_id)
-         SELECT conta_id, ?2, tipo, (SELECT id FROM categoria WHERE nome = ?3), valor_centavos, ?4, 'MANUAL', ?5, unidade_id
+         SELECT conta_id, ?2, ?6, (SELECT id FROM categoria WHERE nome = ?3), valor_centavos, ?4, 'MANUAL', ?5, unidade_id
          FROM lancamento WHERE id = ?1 AND (SELECT COUNT(*) FROM lancamento x WHERE x.estorno_de_id = ?1) = 1
            AND (SELECT MAX(id) FROM lancamento) = (SELECT id FROM lancamento x WHERE x.estorno_de_id = ?1)`,
       )
-      .bind(id, data, nova.categoria, plano.descricao, usuarioId),
+      .bind(id, data, nova.categoria, plano.descricao, usuarioId, plano.tipo),
     db.prepare("UPDATE reembolso SET lancamento_despesa_id = (SELECT MAX(id) FROM lancamento) WHERE lancamento_despesa_id = ?1").bind(id),
     db
       .prepare(
@@ -236,12 +242,36 @@ export async function trocarCategoria(
          SELECT (SELECT MAX(id) FROM lancamento), arquivo_path, content_type, nome_original, enviado_por FROM comprovante WHERE lancamento_id = ?1`,
       )
       .bind(id),
-    copiarJustificativa(db, id, "(SELECT MAX(id) FROM lancamento WHERE estorno_de_id IS NULL)"),
-    copiarVinculoObra(db, id, "(SELECT MAX(id) FROM lancamento WHERE estorno_de_id IS NULL)"),
-    auditar(db, { usuarioId, acao: "RECLASSIFICAR", entidade: "lancamento", antes: { id, categoria: l.categoria, descricao: l.descricao }, depois: { ...nova, descricao: plano.descricao } }),
+    // Justificativa sem comprovante (#54) e obra (#55) são de despesa: só acompanham se continuar despesa.
+    ...(ehDespesa
+      ? [
+          copiarJustificativa(db, id, "(SELECT MAX(id) FROM lancamento WHERE estorno_de_id IS NULL)"),
+          copiarVinculoObra(db, id, "(SELECT MAX(id) FROM lancamento WHERE estorno_de_id IS NULL)"),
+        ]
+      : []),
+    auditar(db, {
+      usuarioId,
+      acao: "RECLASSIFICAR",
+      entidade: "lancamento",
+      antes: { id, tipo: l.tipo, categoria: l.categoria, descricao: l.descricao, data: l.data },
+      depois: { ...nova, tipo: plano.tipo, descricao: plano.descricao, data },
+    }),
   ];
+  return { ok: true, stmts, tipo: plano.tipo };
+}
+
+/** Troca categoria e descrição de um lançamento manual: estorno + novo; reembolso e comprovante seguem o novo. */
+export async function trocarCategoria(
+  db: D1Database,
+  id: number,
+  nova: { categoria: string; descricao: string },
+  usuarioId: number,
+  hoje: string,
+): Promise<{ ok: true; novoId: number } | { ok: false; erro: string }> {
+  const st = await statementsTrocarCategoria(db, id, nova, usuarioId, hoje);
+  if (!st.ok) return st;
   try {
-    await db.batch(lote);
+    await db.batch(st.stmts);
   } catch (e) {
     if (eJaEstornado(e)) return { ok: false, erro: AVISO_ALTERADO };
     throw e;
