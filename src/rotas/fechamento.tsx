@@ -108,12 +108,22 @@ fechamento.get("/", async (c) => {
   const meses = await mesesDoSistema(c.env.DB);
   const proximo = proximoAFechar(meses);
   const pedido = c.req.query("mes");
-  const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : proximo;
+  // #75: qualquer mês do sistema pode ser aberto na tela; tudo fechado → o último (para navegar e reabrir).
+  const competencia = pedido && meses.some((m) => m.competencia === pedido) ? pedido : (proximo ?? meses[meses.length - 1]?.competencia);
   const fechados = meses.filter((m) => m.status === "FECHADA").reverse();
   const semestres = (await semestresDoSistema(c.env.DB, meses)).reverse();
   const versoesSem = new Map(await Promise.all(semestres.map(async (x) => [x.semestre, await versoesDoSemestre(c.env.DB, x.semestre)] as const)));
   const publicados = new Set(await mesesPublicados(c.env.DB));
   const naoPublicados = meses.filter((m) => m.status === "FECHADA" && !publicados.has(m.competencia));
+  const reabertos = new Set(
+    (
+      await c.env.DB.prepare(
+        "SELECT DISTINCT r.competencia FROM reabertura r JOIN competencia k ON k.ano_mes = r.competencia WHERE k.status = 'ABERTA'",
+      ).all<{ competencia: string }>()
+    ).results.map((r) => r.competencia),
+  );
+  const situacao = (m: (typeof meses)[number]) =>
+    m.status === "FECHADA" ? (publicados.has(m.competencia) ? "fechado e publicado" : "fechado") : reabertos.has(m.competencia) ? "reaberto" : "aberto";
   const SecaoPublicacao = () =>
     fechados.length ? (
       <section class="cartao">
@@ -205,6 +215,10 @@ fechamento.get("/", async (c) => {
       : null;
   const nomeMes = nomeDaCompetencia(competencia);
   const mesCurto = nomeMes.split(" ")[0]!.toLowerCase();
+  const idx = meses.findIndex((m) => m.competencia === competencia);
+  const anterior = idx > 0 ? meses[idx - 1]!.competencia : null;
+  const seguinte = idx < meses.length - 1 ? meses[idx + 1]!.competencia : null;
+  const link = (m: string) => `/sindico/fechamento?mes=${m}`;
 
   return c.html(
     <Layout titulo="Fechamento" aba="fechamento">
@@ -218,6 +232,37 @@ fechamento.get("/", async (c) => {
         )}
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+      {!proximo && <div class="aviso info">Todos os meses estão fechados.</div>}
+
+      <nav class="item linha" aria-label="Mês" style="padding:0 4px">
+        {anterior ? (
+          <a class="botao secundario" style="border:0" href={link(anterior)} aria-label="Mês anterior">‹</a>
+        ) : (
+          <span class="botao secundario" style="border:0;opacity:.35" aria-disabled="true">‹</span>
+        )}
+        <div style="align-items:center">
+          <span class="titulo" style="font-weight:600">{nomeMes}</span>
+          <span class="pequeno">{situacao(mes)}</span>
+        </div>
+        {seguinte ? (
+          <a class="botao secundario" style="border:0" href={link(seguinte)} aria-label="Próximo mês">›</a>
+        ) : (
+          <span class="botao secundario" style="border:0;opacity:.35" aria-disabled="true">›</span>
+        )}
+      </nav>
+      <form class="campos" method="get" action="/sindico/fechamento" style="flex-direction:row;align-items:flex-end;gap:8px">
+        <label style="flex:1">
+          Ir para o mês
+          <select name="mes" onchange="this.form.submit()">
+            {[...meses].reverse().map((m) => (
+              <option value={m.competencia} selected={m.competencia === competencia}>
+                {nomeDaCompetencia(m.competencia)} — {situacao(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button class="botao secundario" type="submit">Ir</button>
+      </form>
 
       {mes.status === "FECHADA" ? (
         <>
@@ -367,12 +412,18 @@ fechamento.get("/", async (c) => {
         <section class="cartao">
           <h2>Meses fechados</h2>
           {fechados.map((m) => (
-            <div class="linha">
+            <div class="linha" aria-current={m.competencia === competencia ? "page" : undefined}>
               <div>
-                <span class="titulo">{nomeDaCompetencia(m.competencia)}</span>
-                <span class="pequeno">Fechado em {formatarData(m.fechadaEm ?? "")}</span>
+                <span class="titulo" style={m.competencia === competencia ? "font-weight:700" : ""}>{nomeDaCompetencia(m.competencia)}</span>
+                <span class="pequeno">
+                  Fechado em {formatarData(m.fechadaEm ?? "")}
+                  {publicados.has(m.competencia) ? " · publicado" : ""}
+                </span>
               </div>
-              <a class="acao" href={`/sindico/fechamento/${m.competencia}/pdf`} target="_blank" rel="noopener">PDF</a>
+              <div style="flex-direction:row;gap:14px;align-items:center">
+                {m.competencia !== competencia && <a class="acao" href={link(m.competencia)}>Ver / reabrir</a>}
+                <a class="acao" href={`/sindico/fechamento/${m.competencia}/pdf`} target="_blank" rel="noopener">PDF</a>
+              </div>
             </div>
           ))}
         </section>

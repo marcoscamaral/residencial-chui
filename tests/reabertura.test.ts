@@ -6,6 +6,7 @@ import { publicarAte } from "../src/dados/morador";
 import { bancoDeTeste } from "./apoio/banco";
 import { d1DeTeste, lancar, morador, sindico, type D1DeTeste } from "./apoio/d1";
 import app from "../src/index";
+import { competenciaAtual } from "../src/domain/calendario";
 
 // ===== Domínio =====
 
@@ -348,5 +349,39 @@ describe("reabertura: telas do síndico (#67)", () => {
     expect(html).toContain("Mês reaberto em");
     expect(html).toContain("erro de categoria");
     expect(html).toContain("Versões anteriores");
+  });
+
+  it("#75: navega entre os meses (inclusive os fechados, para reabrir)", async () => {
+    const { env, u, banco } = cenario();
+    await fecharOk(env, "2026-05", u);
+    await fecharOk(env, "2026-06", u);
+    const tela = async (caminho: string) => (await pedirComo(banco, env.ARQUIVOS, "s@teste.invalid", caminho)).text();
+
+    // Padrão: próximo a fechar (julho), com setas para junho e agosto.
+    let html = await tela("/sindico/fechamento");
+    expect(html).toMatch(/href="\/sindico\/fechamento\?mes=2026-06" aria-label="Mês anterior"/);
+    expect(html).toMatch(/href="\/sindico\/fechamento\?mes=2026-08" aria-label="Próximo mês"/);
+    // Seletor com a situação e "Ver / reabrir" em cada mês fechado.
+    expect(html).toMatch(/<option value="2026-05"[^>]*>[^<]*fechado<\/option>/);
+    expect(html).toMatch(/<option value="2026-07" selected[^>]*>[^<]*aberto<\/option>/);
+    expect(html.match(/>Ver \/ reabrir</g)).toHaveLength(2);
+
+    // Primeiro mês: sem seta para trás; mês fechado mostra a reabertura e não se lista como "Ver / reabrir".
+    html = await tela("/sindico/fechamento?mes=2026-05");
+    expect(html).not.toContain('aria-label="Mês anterior"');
+    expect(html).toContain("Reabrir para correção");
+    expect(html.match(/>Ver \/ reabrir</g)).toHaveLength(1);
+
+    // Mês atual: sem seta para frente. Mês fora do sistema: cai no próximo a fechar.
+    html = await tela(`/sindico/fechamento?mes=${competenciaAtual()}`);
+    expect(html).not.toContain('aria-label="Próximo mês"');
+    html = await tela("/sindico/fechamento?mes=2099-01");
+    expect(html).toMatch(/<option value="2026-07" selected/);
+
+    // Reaberto aparece como tal no seletor (junho fechou o 1º semestre; julho reabre).
+    await fecharOk(env, "2026-07", u);
+    expect(await reabrirMes(banco.db, "2026-07", "erro de categoria", u)).toMatchObject({ ok: true });
+    html = await tela("/sindico/fechamento?mes=2026-07");
+    expect(html).toMatch(/<option value="2026-07" selected[^>]*>[^<]*reaberto<\/option>/);
   });
 });
