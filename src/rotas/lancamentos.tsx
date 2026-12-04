@@ -128,7 +128,10 @@ lancamentos.get("/", async (c) => {
     <Layout titulo="Lançamentos" aba="lancamentos">
       <header class="topo">
         <h1>Lançamentos</h1>
-        <a class="botao secundario" href="/sindico/extrato/importar">Importar extrato</a>
+        <div style="display:flex;gap:8px">
+          <a class="botao secundario" href="/sindico/cartao">Cartão</a>
+          <a class="botao secundario" href="/sindico/extrato/importar">Importar extrato</a>
+        </div>
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
 

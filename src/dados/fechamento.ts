@@ -14,6 +14,8 @@ import { mesesDoSemestre, semestreDe, semestrePronto, type Semestre } from "../d
 import { garantirContribuicoes } from "./contribuicoes";
 import { creditosSemBaixa } from "./baixa";
 import { caminhoPdfMensal, caminhoPdfSemestral } from "../domain/reabertura";
+import { conciliacaoCartao } from "./cartao";
+import type { ConciliacaoCartao } from "../domain/cartao";
 
 export interface MesFechamento {
   competencia: Competencia;
@@ -57,17 +59,20 @@ export interface PreviaFechamento {
   abertasDoMes: number;
   /** Créditos de contribuição ainda sem baixa: o PDF sairia com essas casas em aberto. */
   creditosSemBaixa: number;
+  /** #69: fatura paga × compras do cartão lançadas no mês (null: sem movimento no cartão). Só avisa, não bloqueia. */
+  cartao: ConciliacaoCartao | null;
 }
 
 export async function previaFechamento(db: D1Database, c: Competencia, meses: MesFechamento[]): Promise<PreviaFechamento> {
   await garantirContribuicoes(db, competenciaAtual());
   const idx = meses.findIndex((m) => m.competencia === c);
   const anterior = idx > 0 ? meses[idx - 1]! : null;
-  const [[conc], sem, rel, creditos] = await Promise.all([
+  const [[conc], sem, rel, creditos, cartao] = await Promise.all([
     conciliacoes(db, c),
     despesasSemComprovante(db, c),
     relatorioMensal(db, c),
     creditosSemBaixa(db),
+    conciliacaoCartao(db, c),
   ]);
   const ap = rel.contas.find((k) => k.id === 2)!;
   const check = checklistFechamento({
@@ -92,6 +97,7 @@ export async function previaFechamento(db: D1Database, c: Competencia, meses: Me
     emAberto: rel.contribuicoes.emAberto,
     abertasDoMes: rel.contribuicoes.total - rel.contribuicoes.pagas,
     creditosSemBaixa: creditos.filter((k) => k.disponivel >= 100).length,
+    cartao,
   };
 }
 

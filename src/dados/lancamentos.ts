@@ -205,13 +205,16 @@ export async function statementsTrocarCategoria(
   const dados = await obterLancamento(db, id);
   if (!dados) return { ok: false, erro: "Lançamento não encontrado." };
   const l = dados.lancamento;
-  const [categorias, fechado, comp, reemb] = await db.batch([
+  const [categorias, fechado, comp, reemb, parcela] = await db.batch([
     db.prepare("SELECT nome, tipo FROM categoria WHERE ativa = 1"),
     db.prepare("SELECT 1 FROM competencia WHERE ano_mes = ?1 AND status = 'FECHADA'").bind(l.data.slice(0, 7)),
     db.prepare("SELECT 1 FROM baixa WHERE lancamento_compensacao_id = ?1").bind(id),
     db.prepare("SELECT 1 FROM reembolso WHERE lancamento_despesa_id = ?1").bind(id),
+    db.prepare("SELECT 1 FROM parcela_cartao WHERE lancamento_id = ?1").bind(id),
   ]);
   if (comp!.results.length) return { ok: false, erro: "Este lançamento é o abatimento de uma baixa: desfaça a baixa em Cobranças." };
+  // #69: a parcela fica ligada à compra do cartão; trocar a categoria aqui quebraria o parcelamento.
+  if (parcela!.results.length) return { ok: false, erro: "Parcela de compra no cartão: corrija pela compra (Lançamentos › Cartão)." };
   const plano = planejarTrocaDeCategoria(l, nova, categorias!.results as never, l.categoria, { temReembolso: reemb!.results.length > 0 });
   if (!plano.ok) return plano;
   const data = fechado!.results.length ? hoje : l.data;

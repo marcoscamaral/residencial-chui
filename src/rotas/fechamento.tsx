@@ -294,6 +294,23 @@ fechamento.get("/", async (c) => {
                   </span>
                 </div>
               )}
+              {p!.cartao && !p!.cartao.ok && (
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <Icone ok={false} />
+                  <span style="font-size:14px;line-height:1.4">
+                    Cartão: fatura paga {formatarBRL(p!.cartao.pagamentos)} × compras lançadas {formatarBRL(p!.cartao.despesas)} (diferença{" "}
+                    {formatarBRL(p!.cartao.diferenca)}). {p!.cartao.diferenca > 0 ? "Faltam compras do cartão neste mês" : "Há compras a mais no mês"}. Não
+                    impede o fechamento ·{" "}
+                    <a class="acao" href={`/sindico/cartao?mes=${competencia}`}>Lançar compras</a>
+                  </span>
+                </div>
+              )}
+              {p!.cartao?.ok && (
+                <div style="display:flex;gap:10px;align-items:flex-start">
+                  <Icone ok={true} />
+                  <span style="font-size:14px;line-height:1.4">Cartão: fatura paga confere com as compras lançadas ({formatarBRL(p!.cartao.despesas)})</span>
+                </div>
+              )}
               {p!.abertasDoMes > 0 && (
                 <div style="display:flex;gap:10px;align-items:flex-start">
                   <Icone ok={false} />
