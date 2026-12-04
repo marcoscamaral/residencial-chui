@@ -1,6 +1,6 @@
 import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, nomeDaCompetencia } from "../domain/calendario";
-import { LETRA, NOME_SITUACAO_MES, type RelatorioPagamentos, type SituacaoMesCasa } from "../domain/relatorioPagamentos";
+import { LETRA, NOME_SITUACAO_MES, NOTA_SALDOS_DE_HOJE, type RelatorioPagamentos, type SituacaoMesCasa } from "../domain/relatorioPagamentos";
 import { RelatorioPdf, type Tom } from "./documento";
 
 const COR: Record<SituacaoMesCasa, Tom | undefined> = { PAGO: "receita", ABERTO: "despesa", ABATIDO: "azul", ANTES: "sub" };
@@ -48,5 +48,6 @@ export async function pdfPagamentos(r: RelatorioPagamentos, geradoEm: string): P
   pdf.linha(["Adimplência (arrecadado ÷ devido)", `${r.rodape.adimplencia}%`], { negrito: true });
   pdf.linha(["Casas em dia", `${r.rodape.casasEmDia} de ${r.rodape.totalCasas}`]);
   pdf.paragrafo("Saldo a acertar = meses em aberto − reembolsos a compensar − crédito sem baixa (mesma regra do relatório de pendências). O mês corrente fica de fora.");
+  pdf.paragrafo(NOTA_SALDOS_DE_HOJE);
   return pdf.salvar();
 }

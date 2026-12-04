@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { montarRelatorioPagamentos, periodoDoRelatorio, relatorioEmCsv, situacaoDoMes } from "../src/domain/relatorioPagamentos";
+import { montarRelatorioPagamentos, NOTA_SALDOS_DE_HOJE, periodoDoRelatorio, relatorioEmCsv, situacaoDoMes } from "../src/domain/relatorioPagamentos";
 import { gerarRelatorioPagamentos } from "../src/dados/relatorioPagamentos";
 import { pendencias } from "../src/dados/pendencias";
 import { d1DeTeste, lancar, morador, sindico } from "./apoio/d1";
@@ -62,6 +62,25 @@ describe("relatório de pagamentos por casa: regras (#56)", () => {
     const csv = relatorioEmCsv(r).replace(/^﻿/, "").split("\r\n");
     expect(csv[0]).toBe("Casa;Responsáveis;2026-01;Meses pagos;Meses em aberto;Valor em aberto;Reembolsos a compensar;Crédito sem baixa;Saldo a acertar");
     expect(csv[1]).toBe('Casa 1;"A; B";em aberto;0;1;1234,56;0,00;0,00;1234,56');
+  });
+
+  it("CSV: nome que começa com = + - @ não vira fórmula na planilha; nota dos saldos de hoje no rodapé", () => {
+    const r = montarRelatorioPagamentos({
+      de: "2026-01",
+      ate: "2026-01",
+      casas: [1, 2],
+      contribuicoes: [],
+      responsaveis: new Map([
+        [1, ["=HYPERLINK(\"x\")"]],
+        [2, ["@SOMA(A1)"]],
+      ]),
+      reembolsos: [],
+      creditos: [],
+    });
+    const csv = relatorioEmCsv(r).replace(/^\uFEFF/, "").split("\r\n");
+    expect(csv[1]!.split(";")[1]).toBe(`"'=HYPERLINK(""x"")"`);
+    expect(csv[2]!.split(";")[1]).toBe("'@SOMA(A1)");
+    expect(csv).toContain(NOTA_SALDOS_DE_HOJE);
   });
 });
 

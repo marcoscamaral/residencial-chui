@@ -155,13 +155,19 @@ export function montarRelatorioPagamentos(p: {
 /** "R$ 1.234,56" → "1234,56" (CSV para planilha em português). */
 const numero = (v: Centavos) => formatarBRL(v).replace("R$ ", "").replace(/\./g, "");
 const campo = (t: string) => (/[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+/** Texto livre (nomes): começando com = + - @, o Excel trataria como fórmula; o apóstrofo neutraliza. */
+const semFormula = (t: string) => (/^[=+\-@\t\r]/.test(t) ? `'${t}` : t);
+
+/** Reembolsos e créditos não têm mês de referência: entram com o saldo de hoje, mesmo com filtro de período. */
+export const NOTA_SALDOS_DE_HOJE =
+  "Reembolsos a compensar e crédito sem baixa são os saldos de hoje, não só do período escolhido. O saldo a acertar soma os dois com o em aberto do período.";
 
 /** CSV separado por ";" (Excel/Planilhas em português), com BOM para acentos. */
 export function relatorioEmCsv(r: RelatorioPagamentos): string {
   const cab = ["Casa", "Responsáveis", ...r.meses, "Meses pagos", "Meses em aberto", "Valor em aberto", "Reembolsos a compensar", "Crédito sem baixa", "Saldo a acertar"];
   const linhas = r.casas.map((c) => [
     `Casa ${c.unidadeId}`,
-    c.responsaveis.join(", "),
+    semFormula(c.responsaveis.join(", ")),
     ...c.meses.map((m) => NOME_SITUACAO_MES[m.situacao]),
     String(c.mesesPagos),
     String(c.mesesEmAberto),
@@ -176,6 +182,7 @@ export function relatorioEmCsv(r: RelatorioPagamentos): string {
     ["Em aberto no período", numero(r.rodape.emAberto)],
     ["Adimplência (%)", String(r.rodape.adimplencia)],
     ["Casas em dia", `${r.rodape.casasEmDia} de ${r.rodape.totalCasas}`],
+    [NOTA_SALDOS_DE_HOJE],
   ];
   return "﻿" + [cab, ...linhas, [], ...rod].map((l) => l.map(campo).join(";")).join("\r\n") + "\r\n";
 }

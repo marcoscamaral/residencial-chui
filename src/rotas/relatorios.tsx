@@ -3,7 +3,7 @@ import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
 import { formatarBRL } from "../domain/dinheiro";
 import { hojeEmBrasilia, nomeDaCompetencia } from "../domain/calendario";
-import { NOME_SITUACAO_MES, SIMBOLO, relatorioEmCsv, type FiltroPeriodo, type SituacaoMesCasa } from "../domain/relatorioPagamentos";
+import { NOME_SITUACAO_MES, NOTA_SALDOS_DE_HOJE, SIMBOLO, relatorioEmCsv, type FiltroPeriodo, type SituacaoMesCasa } from "../domain/relatorioPagamentos";
 import { gerarRelatorioPagamentos } from "../dados/relatorioPagamentos";
 import { pdfPagamentos } from "../pdf/pagamentos";
 
@@ -144,7 +144,7 @@ relatorios.get("/pagamentos", async (c) => {
             {r.casas.length === 0 && <span class="sub">Nenhuma casa com pendência no período.</span>}
             <span class="pequeno">
               {(["PAGO", "ABERTO", "ABATIDO", "ANTES"] as const).map((s) => `${SIMBOLO[s]} ${NOME_SITUACAO_MES[s]}`).join(" · ")}. A compensar = reembolsos a
-              compensar + crédito sem baixa.
+              compensar + crédito sem baixa. {NOTA_SALDOS_DE_HOJE}
             </span>
           </section>
 
