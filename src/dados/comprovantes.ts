@@ -61,6 +61,8 @@ export async function justificarSemComprovante(
   if (!l) return { ok: false, erro: "Lançamento não encontrado." };
   if (l.tipo !== "DESPESA") return { ok: false, erro: "Justificativa é para despesas." };
   if (l.estornado || l.estornoDe) return { ok: false, erro: "Lançamento estornado não recebe justificativa." };
+  if (!l.exige) return { ok: false, erro: "A categoria desta despesa não exige comprovante: não precisa de justificativa." };
+  if (l.temComprovante) return { ok: false, erro: "Esta despesa já tem comprovante: não precisa de justificativa." };
   if (!podeJustificar(l)) return { ok: false, erro: "Só despesas de até R$ 100,00 podem ficar sem comprovante com justificativa." };
   if (l.fechado) return { ok: false, erro: "O mês já está fechado: a prestação de contas não muda." };
   await db.batch([
