@@ -47,6 +47,7 @@ cobrancas.get("/", async (c) => {
         <div style="display:flex;flex-direction:row;gap:8px">
           <a class="botao secundario" href="/sindico/reembolsos">Reembolsos</a>
           <a class="botao secundario" href="/sindico/pendencias">Pendências</a>
+          <a class="botao secundario" href="/sindico/relatorios/pagamentos">Por casa</a>
         </div>
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />

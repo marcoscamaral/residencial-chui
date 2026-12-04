@@ -13,6 +13,14 @@ const SUB = rgb(0.337, 0.38, 0.357);
 const LINHA = rgb(0.89, 0.902, 0.882);
 const DESPESA = rgb(0.604, 0.204, 0.071);
 
+export type Tom = "receita" | "despesa" | "sub" | "azul";
+const CORES: Record<Tom, ReturnType<typeof rgb>> = {
+  receita: VERDE,
+  despesa: DESPESA,
+  sub: SUB,
+  azul: rgb(0.13, 0.33, 0.6),
+};
+
 const TROCAS: Record<string, string> = { "−": "-", "–": "-", "—": "-", "“": '"', "”": '"', "‘": "'", "’": "'", " ": " ", "›": ">", "‹": "<" };
 
 export class RelatorioPdf {
@@ -22,14 +30,19 @@ export class RelatorioPdf {
   private pagina!: PDFPage;
   private y = 0;
   private paginas: PDFPage[] = [];
+  /** Tamanho da página: A4 retrato, ou paisagem (#56). */
+  private readonly pag: { largura: number; altura: number };
 
   private constructor(
     private readonly titulo: string,
     private readonly rodape: string,
-  ) {}
+    paisagem: boolean,
+  ) {
+    this.pag = paisagem ? { largura: A4.altura, altura: A4.largura } : A4;
+  }
 
-  static async criar(titulo: string, rodape: string): Promise<RelatorioPdf> {
-    const r = new RelatorioPdf(titulo, rodape);
+  static async criar(titulo: string, rodape: string, opcoes: { paisagem?: boolean } = {}): Promise<RelatorioPdf> {
+    const r = new RelatorioPdf(titulo, rodape, !!opcoes.paisagem);
     r.doc = await PDFDocument.create();
     r.doc.setTitle(titulo);
     r.doc.setAuthor("Residencial Chuí");
@@ -56,9 +69,9 @@ export class RelatorioPdf {
   }
 
   private novaPagina() {
-    this.pagina = this.doc.addPage([A4.largura, A4.altura]);
+    this.pagina = this.doc.addPage([this.pag.largura, this.pag.altura]);
     this.paginas.push(this.pagina);
-    this.y = A4.altura - MARGEM;
+    this.y = this.pag.altura - MARGEM;
   }
 
   private garantir(altura: number) {
@@ -88,7 +101,7 @@ export class RelatorioPdf {
   destaque(rotulo: string, valor: string, nota?: string) {
     this.garantir(70);
     const h = nota ? 62 : 50;
-    this.pagina.drawRectangle({ x: MARGEM, y: this.y - h, width: A4.largura - 2 * MARGEM, height: h, color: VERDE_ESCURO });
+    this.pagina.drawRectangle({ x: MARGEM, y: this.y - h, width: this.pag.largura - 2 * MARGEM, height: h, color: VERDE_ESCURO });
     this.pagina.drawText(this.limpar(rotulo), { x: MARGEM + 14, y: this.y - 18, size: 10, font: this.fonte, color: rgb(0.81, 0.89, 0.85) });
     this.pagina.drawText(this.limpar(valor), { x: MARGEM + 14, y: this.y - 40, size: 20, font: this.negrito, color: rgb(1, 1, 1) });
     if (nota) this.pagina.drawText(this.limpar(nota), { x: MARGEM + 14, y: this.y - 55, size: 9, font: this.fonte, color: rgb(0.81, 0.89, 0.85) });
@@ -100,12 +113,12 @@ export class RelatorioPdf {
     this.y -= 6;
     this.pagina.drawText(this.limpar(titulo), { x: MARGEM, y: this.y - 12, size: 13, font: this.negrito, color: TEXTO });
     this.y -= 18;
-    this.pagina.drawLine({ start: { x: MARGEM, y: this.y }, end: { x: A4.largura - MARGEM, y: this.y }, thickness: 0.8, color: LINHA });
+    this.pagina.drawLine({ start: { x: MARGEM, y: this.y }, end: { x: this.pag.largura - MARGEM, y: this.y }, thickness: 0.8, color: LINHA });
     this.y -= 8;
   }
 
   paragrafo(texto: string, cor = SUB) {
-    const max = A4.largura - 2 * MARGEM;
+    const max = this.pag.largura - 2 * MARGEM;
     const palavras = this.limpar(texto).split(" ");
     let linha = "";
     for (const p of palavras) {
@@ -129,26 +142,49 @@ export class RelatorioPdf {
    * Linha de tabela: colunas com largura relativa; a última coluna (valor) alinha à direita.
    * `tom`: "receita" | "despesa" colore o valor.
    */
-  linha(colunas: string[], opcoes: { negrito?: boolean; tom?: "receita" | "despesa"; pesos?: number[]; cabecalho?: boolean } = {}) {
+  linha(
+    colunas: string[],
+    opcoes: {
+      negrito?: boolean;
+      tom?: "receita" | "despesa";
+      pesos?: number[];
+      cabecalho?: boolean;
+      /** cor de cada coluna (sobrepõe o tom) */
+      cores?: (Tom | undefined)[];
+      /** tamanho da letra (padrão 10; cabeçalho 9) */
+      tamanho?: number;
+      /** false: a última coluna fica à esquerda, como as outras (grades) */
+      ultimaADireita?: boolean;
+    } = {},
+  ) {
     this.garantir(18);
-    const total = A4.largura - 2 * MARGEM;
+    const total = this.pag.largura - 2 * MARGEM;
     const pesos = opcoes.pesos ?? colunas.map((_, i) => (i === colunas.length - 1 ? 1 : (3 / (colunas.length - 1 || 1))));
     const soma = pesos.reduce((s, p) => s + p, 0);
-    const tamanho = opcoes.cabecalho ? 9 : 10;
+    const tamanho = opcoes.tamanho ?? (opcoes.cabecalho ? 9 : 10);
     let x = MARGEM;
     colunas.forEach((col, i) => {
       const w = (pesos[i]! / soma) * total;
       const ultima = i === colunas.length - 1;
       const negrito = !!opcoes.negrito || !!opcoes.cabecalho;
       const texto = this.caber(col, w - 6, tamanho, negrito);
-      const cor = opcoes.cabecalho ? SUB : ultima && opcoes.tom === "receita" ? VERDE : ultima && opcoes.tom === "despesa" ? DESPESA : TEXTO;
-      const xt = ultima && colunas.length > 1 ? x + w - this.largura(texto, tamanho, negrito) : x;
+      const propria = opcoes.cores?.[i];
+      const cor = propria
+        ? CORES[propria]
+        : opcoes.cabecalho
+          ? SUB
+          : ultima && opcoes.tom === "receita"
+            ? VERDE
+            : ultima && opcoes.tom === "despesa"
+              ? DESPESA
+              : TEXTO;
+      const xt = ultima && colunas.length > 1 && opcoes.ultimaADireita !== false ? x + w - this.largura(texto, tamanho, negrito) : x;
       this.pagina.drawText(texto, { x: xt, y: this.y - 11, size: tamanho, font: negrito ? this.negrito : this.fonte, color: cor });
       x += w;
     });
     this.y -= 16;
     if (opcoes.cabecalho) {
-      this.pagina.drawLine({ start: { x: MARGEM, y: this.y + 2 }, end: { x: A4.largura - MARGEM, y: this.y + 2 }, thickness: 0.5, color: LINHA });
+      this.pagina.drawLine({ start: { x: MARGEM, y: this.y + 2 }, end: { x: this.pag.largura - MARGEM, y: this.y + 2 }, thickness: 0.5, color: LINHA });
       this.y -= 2;
     }
   }
@@ -161,7 +197,7 @@ export class RelatorioPdf {
   barras(rotulos: string[], series: { nome: string; valores: number[]; cor: "receita" | "despesa" }[], formatar: (v: number) => string) {
     const altura = 150;
     this.garantir(altura + 40);
-    const largura = A4.largura - 2 * MARGEM;
+    const largura = this.pag.largura - 2 * MARGEM;
     const base = this.y - altura;
     const max = Math.max(1, ...series.flatMap((s) => s.valores));
     const grupo = largura / rotulos.length;
