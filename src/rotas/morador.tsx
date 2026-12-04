@@ -1,3 +1,5 @@
+import { DetalheObra, ListaObras } from "../web/obras";
+import { listarObras, obterAnexo, obterObra } from "../dados/obras";
 import { CartaoFundo } from "../web/fundo";
 import { saldoFundoEmTela } from "../dados/fundo";
 import { Hono } from "hono";
@@ -308,4 +310,46 @@ morador.get("/comprovantes/:id", async (c) => {
   return new Response(obj.body, {
     headers: { "Content-Type": comp.content_type, "Content-Disposition": "inline", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
   });
+});
+
+// ===== Obras (#55): visíveis a todos os moradores =====
+
+const NOTA_PUBLICADOS = "Entram as despesas dos meses já publicados na prestação de contas.";
+
+morador.get("/obras", async (c) => {
+  const lista = await listarObras(c.env.DB, { publico: true });
+  const s = c.get("sufixo");
+  return c.html(
+    <Layout titulo="Obras" abaMorador="obras" sufixo={s} sindico={c.get("usuario")!.sindico}>
+      <header class="topo">
+        <div>
+          <span class="sub">Residencial Chuí</span>
+          <h1>Obras e melhorias</h1>
+        </div>
+      </header>
+      <span class="pequeno">Previstas, em andamento e concluídas, com o custo estimado e o realizado. {NOTA_PUBLICADOS}</span>
+      <ListaObras obras={lista} href={(id) => `/morador/obras/${id}${s}`} vazio="Nenhuma obra cadastrada ainda." />
+    </Layout>,
+  );
+});
+
+morador.get("/obras/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const o = Number.isInteger(id) ? await obterObra(c.env.DB, id, { publico: true }) : undefined;
+  if (!o) return c.notFound();
+  const s = c.get("sufixo");
+  return c.html(
+    <Layout titulo={o.titulo} abaMorador="obras" sufixo={s} sindico={c.get("usuario")!.sindico}>
+      <a class="voltar" href={`/morador/obras${s}`}>‹ Obras</a>
+      <h1>{o.titulo}</h1>
+      <DetalheObra o={o} hrefAnexo={(a) => `/morador/obras/${o.id}/anexos/${a}${s}`} notaDespesas={NOTA_PUBLICADOS} />
+    </Layout>,
+  );
+});
+
+morador.get("/obras/:id/anexos/:anexo", async (c) => {
+  const a = await obterAnexo(c.env.DB, Number(c.req.param("id")), Number(c.req.param("anexo")));
+  const obj = a ? await c.env.ARQUIVOS.get(a.arquivo_path) : null;
+  if (!a || !obj) return c.notFound();
+  return new Response(obj.body, { headers: { "Content-Type": a.content_type, "Content-Disposition": "inline", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 });

@@ -20,6 +20,7 @@ import { alocarPagamento } from "../domain/reembolsos";
 import { hojeEmBrasilia } from "../domain/calendario";
 import { auditar } from "./auditoria";
 import { copiarJustificativa } from "./comprovantes";
+import { copiarVinculoObra } from "./obras";
 import { recalcularCasa, statementsDesfazer } from "./baixa";
 import { listarCategorias } from "./categorias";
 import { reembolsosAbertos, recalcularReembolsos } from "./reembolsos";
@@ -261,16 +262,11 @@ export async function statementsDefinir(
     );
   }
 
-  // #54: a justificativa de "sem comprovante" acompanha a despesa reclassificada (como o comprovante).
+  // #54/#55: justificativa de "sem comprovante" e vínculo com obra acompanham a despesa reclassificada (como o comprovante).
   const antigaDespesa = dep.ativos.find((a) => a.conta === CONTA.CORRENTE);
   if (!provisorio && antigaDespesa && c.tipo === "DESPESA") {
-    stmts.push(
-      copiarJustificativa(
-        db,
-        antigaDespesa.id,
-        `(SELECT id FROM lancamento WHERE linha_extrato_id = ${Number(linha.id)} AND conta_id = 1 AND estorno_de_id IS NULL ORDER BY id DESC LIMIT 1)`,
-      ),
-    );
+    const novo = `(SELECT id FROM lancamento WHERE linha_extrato_id = ${Number(linha.id)} AND conta_id = 1 AND estorno_de_id IS NULL ORDER BY id DESC LIMIT 1)`;
+    stmts.push(copiarJustificativa(db, antigaDespesa.id, novo), copiarVinculoObra(db, antigaDespesa.id, novo));
   }
 
   for (const p of pagamentos) {

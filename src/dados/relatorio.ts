@@ -3,6 +3,8 @@ import { ultimoDiaDoMes } from "../domain/fechamento";
 import { mesVizinho } from "../domain/lancamentos";
 import { CATEGORIA_A_CLASSIFICAR } from "../domain/classificacao";
 import { motivoSemComprovante } from "../domain/comprovantes";
+import { obrasDoSemestre, type Situacao } from "../domain/obras";
+import { mesesDoSemestre } from "../domain/fechamento";
 
 /**
  * Números de um mês para a prestação de contas (PDF e telas do morador).
@@ -167,6 +169,8 @@ export interface RelatorioSemestral {
   contribuicoes: { pagas: number; total: number; emAberto: number };
   reembolsos: number;
   chamadasExtras: number;
+  /** #55: obras concluídas no semestre e em andamento, com o realizado até o fim do semestre. */
+  obras: { titulo: string; situacao: Situacao; dataConclusao: string | null; estimado: number | null; realizado: number }[];
 }
 
 /** Soma os meses do semestre (já fechados) para o relatório semestral. */
@@ -205,5 +209,24 @@ export async function relatorioSemestral(db: D1Database, semestre: string, compe
     contribuicoes: contrib ?? { total: 0, pagas: 0, emAberto: 0 },
     reembolsos: meses.reduce((s, m) => s + m.reembolsos.novos.reduce((t, x) => t + x.valor, 0), 0),
     chamadasExtras: meses.reduce((s, m) => s + (m.receitasPorCategoria.find((x) => x.categoria === "Chamada extra (rateio)")?.valor ?? 0), 0),
+    obras: await obrasDoRelatorio(db, semestre),
   };
+}
+
+/** #55: obras do semestre para o PDF; o realizado conta só despesas (e estornos) até o último dia do semestre. */
+async function obrasDoRelatorio(db: D1Database, semestre: string): Promise<RelatorioSemestral["obras"]> {
+  const meses = mesesDoSemestre(semestre);
+  const fim = ultimoDiaDoMes(meses[5]!);
+  const r = await db
+    .prepare(
+      `SELECT o.titulo, o.situacao, o.data_conclusao AS dataConclusao, o.custo_estimado AS estimado,
+              (SELECT COALESCE(-SUM(l.valor_centavos), 0) FROM lancamento l
+               WHERE (l.id IN (SELECT d.lancamento_id FROM obra_despesa d WHERE d.obra_id = o.id)
+                      OR l.estorno_de_id IN (SELECT d.lancamento_id FROM obra_despesa d WHERE d.obra_id = o.id))
+                 AND l.data <= ?1) AS realizado
+       FROM obra o ORDER BY o.situacao, o.titulo`,
+    )
+    .bind(fim)
+    .all<RelatorioSemestral["obras"][number]>();
+  return obrasDoSemestre(r.results, meses);
 }
