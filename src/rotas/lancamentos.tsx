@@ -264,7 +264,7 @@ lancamentos.get("/:id", async (c) => {
       {podeTrocar && (
         <details class="cartao" open>
           <summary><h2 style="display:inline">Reclassificar</h2></summary>
-          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/reclassificar`}>
+          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/reclassificar`} onsubmit="this.querySelector('[type=submit]').disabled = true">
             <label>
               Categoria
               <select name="categoria" required>
@@ -286,7 +286,7 @@ lancamentos.get("/:id", async (c) => {
       {podeEstornar && (
         <details class="cartao">
           <summary><h2 style="display:inline">Estornar</h2></summary>
-          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/estornar`}>
+          <form class="campos" method="post" action={`/sindico/lancamentos/${l.id}/estornar`} onsubmit="this.querySelector('[type=submit]').disabled = true">
             <span class="sub">
               Cria o lançamento inverso
               {contrapartidas.length ? ` (e estorna a contrapartida na conta ${contrapartidas.map((x) => x.contaNome).join(", ")})` : ""}

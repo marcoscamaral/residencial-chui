@@ -82,13 +82,12 @@ export async function estornar(
     return { ok: false, erro: "Este reembolso já foi pago ou abatido: estorne o pagamento ou desfaça a baixa antes." };
   }
 
-  // Cada estorno só entra se o original ainda não tiver estorno (protege contra clique duplo).
+  // Clique duplo: a trava lancamento_estorno_unico (0012) recusa o segundo estorno e o batch inteiro é desfeito.
   const stmts: D1PreparedStatement[] = plano.estornos.map((e) =>
     db
       .prepare(
         `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'MANUAL', ?7, ?8, ?9
-         WHERE NOT EXISTS (SELECT 1 FROM lancamento WHERE estorno_de_id = ?7)`,
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'MANUAL', ?7, ?8, ?9)`,
       )
       .bind(e.conta, e.data, e.tipo, e.categoriaId, e.valor, e.descricao, e.estornoDe, usuarioId, e.unidadeId),
   );
@@ -133,7 +132,12 @@ export async function estornar(
       },
     }),
   );
-  await db.batch(stmts);
+  try {
+    await db.batch(stmts);
+  } catch (e) {
+    if (eJaEstornado(e)) return { ok: false, erro: AVISO_ALTERADO };
+    throw e;
+  }
   return { ok: true, reabriuLinha: plano.reabrirLinha !== null };
 }
 
@@ -176,6 +180,14 @@ export async function ultimoMesComMovimento(db: D1Database): Promise<Competencia
   return r?.m ?? null;
 }
 
+/** Aviso quando outro pedido (clique duplo, outra aba) já alterou o lançamento. */
+export const AVISO_ALTERADO = "Este lançamento foi alterado enquanto você editava. Confira e tente de novo.";
+
+/** Erro da trava lancamento_estorno_unico (migration 0012). */
+export function eJaEstornado(e: unknown): boolean {
+  return String((e as Error)?.message ?? e).includes("Lançamento já estornado");
+}
+
 /** Troca categoria e descrição de um lançamento manual: estorno + novo; reembolso e comprovante seguem o novo. */
 export async function trocarCategoria(
   db: D1Database,
@@ -197,12 +209,14 @@ export async function trocarCategoria(
   if (!plano.ok) return plano;
   const data = fechado!.results.length ? hoje : l.data;
 
-  await db.batch([
+  // Sem "se ainda não estornado" de propósito: no clique duplo, a trava lancamento_estorno_unico (0012)
+  // recusa o segundo estorno e o D1 desfaz o batch inteiro (nada de comprovante ou auditoria em dobro).
+  const lote = [
     db
       .prepare(
         `INSERT INTO lancamento (conta_id, data, tipo, categoria_id, valor_centavos, descricao_publica, origem, estorno_de_id, criado_por, unidade_id)
          SELECT conta_id, ?2, tipo, categoria_id, -valor_centavos, substr('Estorno: ' || descricao_publica, 1, 80), 'MANUAL', id, ?3, unidade_id
-         FROM lancamento WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = ?1)`,
+         FROM lancamento WHERE id = ?1`,
       )
       .bind(id, data, usuarioId),
     db
@@ -221,7 +235,13 @@ export async function trocarCategoria(
       )
       .bind(id),
     auditar(db, { usuarioId, acao: "RECLASSIFICAR", entidade: "lancamento", antes: { id, categoria: l.categoria, descricao: l.descricao }, depois: { ...nova, descricao: plano.descricao } }),
-  ]);
+  ];
+  try {
+    await db.batch(lote);
+  } catch (e) {
+    if (eJaEstornado(e)) return { ok: false, erro: AVISO_ALTERADO };
+    throw e;
+  }
   const novo = await db.prepare("SELECT MAX(id) AS id FROM lancamento WHERE estorno_de_id IS NULL AND criado_por = ?1").bind(usuarioId).first<{ id: number }>();
   return { ok: true, novoId: novo!.id };
 }
