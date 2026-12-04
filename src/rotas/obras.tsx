@@ -20,7 +20,6 @@ import {
   vincularDespesa,
   type ObraLista,
 } from "../dados/obras";
-import { listarCompras } from "../dados/cartao";
 
 /** #55: obras e melhorias (montado em /sindico/obras; o acesso já é só do síndico). */
 export const obras = new Hono<Ambiente>();
@@ -116,14 +115,14 @@ obras.get("/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const o = Number.isInteger(id) ? await obterObra(c.env.DB, id, { publico: false }) : undefined;
   if (!o) return c.notFound();
-  const [livres, compras] = await Promise.all([despesasSemObra(c.env.DB), listarCompras(c.env.DB, hojeEmBrasilia(), { obraId: o.id })]);
+  const livres = await despesasSemObra(c.env.DB);
   const proximas = SITUACOES.filter((s) => s.id !== o.situacao && (encerrada(o.situacao) ? !encerrada(s.id) : true));
   return c.html(
     <Layout titulo={o.titulo} aba="painel">
       <a class="voltar" href="/sindico/obras">‹ Obras</a>
       <h1>{o.titulo}</h1>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
-      <DetalheObra o={o} hrefAnexo={(a) => `/sindico/obras/${o.id}/anexos/${a}`} compras={compras} />
+      <DetalheObra o={o} hrefAnexo={(a) => `/sindico/obras/${o.id}/anexos/${a}`} />
 
       <section class="cartao">
         <h2>{encerrada(o.situacao) ? "Reabrir" : "Mudar situação"}</h2>

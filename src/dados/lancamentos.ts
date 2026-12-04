@@ -215,8 +215,8 @@ export async function statementsTrocarCategoria(
     db.prepare("SELECT 1 FROM parcela_cartao WHERE lancamento_id = ?1").bind(id),
   ]);
   if (comp!.results.length) return { ok: false, erro: "Este lançamento é o abatimento de uma baixa: desfaça a baixa em Cobranças." };
-  // #69: a parcela fica ligada à compra do cartão; trocar a categoria aqui quebraria o parcelamento.
-  if (parcela!.results.length) return { ok: false, erro: "Parcela de compra no cartão: corrija pela compra (Lançamentos › Cartão)." };
+  // #69/#74: o lançamento fica ligado à compra do cartão; a correção é pela compra (cancelar e lançar de novo).
+  if (parcela!.results.length) return { ok: false, erro: "Lançamento de compra no cartão: corrija pela compra (Lançamentos › Cartão): cancele e lance de novo." };
   const plano = planejarTrocaDeCategoria(l, nova, categorias!.results as never, l.categoria, { temReembolso: reemb!.results.length > 0 });
   if (!plano.ok) return plano;
   const data = fechado!.results.length ? hoje : l.data;
