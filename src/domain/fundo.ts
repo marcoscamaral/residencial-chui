@@ -81,6 +81,28 @@ export function saldoDoFundo(p: { hoje: string; posicoes: PosicaoFundo[]; movime
   };
 }
 
+/**
+ * #64: o que o morador vê. Só o saldo do fechamento do último mês publicado (RN14) até o mês anterior a hoje:
+ * sem prévia e sem posições avulsas ou do extrato, que são informação de trabalho do síndico.
+ * Sem mês publicado (com saldo de fechamento): undefined, e a tela não mostra o card.
+ */
+export function saldoPublicadoDoFundo(p: {
+  hoje: string;
+  publicados: Competencia[];
+  fechamentos: { competencia: Competencia; saldo: Centavos }[];
+}): SaldoDoFundo | undefined {
+  const limite = dataDeReferencia(p.hoje).slice(0, 7);
+  const comSaldo = new Set(p.fechamentos.map((f) => f.competencia));
+  const ultimo = p.publicados.filter((c) => c <= limite && comSaldo.has(c)).sort().at(-1);
+  if (!ultimo) return undefined;
+  return saldoDoFundo({
+    hoje: `${mesVizinho(ultimo, 1)}-01`,
+    posicoes: p.fechamentos.map((f) => ({ data: ultimoDiaDoMes(f.competencia), valor: f.saldo, origem: "FECHAMENTO" as const })),
+    movimentos: [],
+    mesFechado: true,
+  });
+}
+
 /** "2026-11" → "nov/2026". */
 export function mesCurto(c: Competencia): string {
   const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];

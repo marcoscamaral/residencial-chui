@@ -1,5 +1,5 @@
 import { ultimoDiaDoMes } from "../domain/fechamento";
-import { dataDeReferencia, saldoDoFundo, type OrigemPosicao, type PosicaoFundo, type SaldoDoFundo } from "../domain/fundo";
+import { dataDeReferencia, saldoDoFundo, saldoPublicadoDoFundo, type OrigemPosicao, type PosicaoFundo, type SaldoDoFundo } from "../domain/fundo";
 import { auditar } from "./auditoria";
 
 const CONTA_APLICACAO = 2;
@@ -18,7 +18,7 @@ export async function posicoesFundo(db: D1Database, ate: string): Promise<Posica
   ];
 }
 
-/** #57: saldo do fundo de reserva no último dia do mês anterior a `hoje` (card do síndico e do morador). */
+/** #57: saldo do fundo de reserva no último dia do mês anterior a `hoje` (painel do síndico, com prévia). */
 export async function saldoFundoEmTela(db: D1Database, hoje: string): Promise<SaldoDoFundo> {
   const ref = dataDeReferencia(hoje);
   const [posicoes, [movs, fechado]] = await Promise.all([
@@ -33,6 +33,19 @@ export async function saldoFundoEmTela(db: D1Database, hoje: string): Promise<Sa
     posicoes,
     movimentos: movs!.results as { data: string; valor: number }[],
     mesFechado: fechado!.results.length > 0,
+  });
+}
+
+/** #64: card do morador (e da pré-visualização): saldo do fechamento do último mês publicado, ou nada. */
+export async function saldoFundoPublicado(db: D1Database, hoje: string): Promise<SaldoDoFundo | undefined> {
+  const [fech, pub] = await db.batch([
+    db.prepare("SELECT competencia, saldo FROM saldo_fechamento WHERE conta_id = ?1").bind(CONTA_APLICACAO),
+    db.prepare("SELECT ano_mes FROM competencia WHERE status = 'FECHADA' AND publicada_em IS NOT NULL"),
+  ]);
+  return saldoPublicadoDoFundo({
+    hoje,
+    publicados: (pub!.results as { ano_mes: string }[]).map((r) => r.ano_mes),
+    fechamentos: fech!.results as { competencia: string; saldo: number }[],
   });
 }
 

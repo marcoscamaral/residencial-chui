@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { importarExtrato, importarPosicao, lerArquivo } from "../src/dados/extrato";
 import { informarPosicao, saldoFundoEmTela, saldoSugeridoNoFechamento } from "../src/dados/fundo";
 import { d1DeTeste, lancar, sindico } from "./apoio/d1";
+import { pedir } from "./apoio/app";
 
 const r2 = { put: async () => null, get: async () => null } as unknown as R2Bucket;
 const bytes = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
@@ -69,5 +70,50 @@ describe("fundo de reserva no banco (#57)", () => {
     if (!lido.ok || !("somentePosicao" in lido)) throw new Error("não leu");
     await importarPosicao(db, "rdb.ofx", lido.somentePosicao, u);
     expect(await saldoFundoEmTela(db, "2026-12-02")).toMatchObject({ valor: 1_008_532, base: { origem: "EXTRATO" } });
+  });
+});
+
+describe("card do fundo na tela do morador (#64)", () => {
+  // As rotas usam a data de hoje: os meses do cenário ficam sempre no passado.
+  const hoje = new Date().toISOString().slice(0, 7);
+  const mes = (n: number) => {
+    const [a, m] = hoje.split("-").map(Number) as [number, number];
+    const d = new Date(Date.UTC(a, m - 1 - n, 1));
+    return d.toISOString().slice(0, 7);
+  };
+  const ultimoDia = (c: string) => {
+    const [a, m] = c.split("-").map(Number) as [number, number];
+    return new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  };
+
+  it("morador: só o mês publicado; avulsa escondida; síndico continua com a prévia", async () => {
+    const banco = d1DeTeste();
+    const { db, sqlite } = banco;
+    const u = sindico(sqlite, 2, "s@teste.invalid");
+    sqlite.prepare("INSERT INTO usuario (email, nome, perfil, unidade_id) VALUES ('m@teste.invalid', 'M', 'MORADOR', 4)").run();
+    const [pub, fechadoNaoPub] = [mes(3), mes(2)];
+
+    let html = await (await pedir(banco, "m@teste.invalid", "/morador")).text();
+    expect(html).not.toContain("Fundo de reserva em");
+
+    sqlite.prepare("INSERT INTO competencia (ano_mes, status, publicada_em) VALUES (?1, 'FECHADA', datetime('now'))").run(pub);
+    sqlite.prepare("INSERT INTO saldo_fechamento (competencia, conta_id, saldo) VALUES (?1, 2, 1000000)").run(pub);
+    sqlite.prepare("INSERT INTO competencia (ano_mes, status) VALUES (?1, 'FECHADA')").run(fechadoNaoPub);
+    sqlite.prepare("INSERT INTO saldo_fechamento (competencia, conta_id, saldo) VALUES (?1, 2, 1004000)").run(fechadoNaoPub);
+    await informarPosicao(db, { data: ultimoDia(mes(1)), valor: 1_009_999, usuarioId: u });
+
+    html = await (await pedir(banco, "m@teste.invalid", "/morador")).text();
+    expect(html).toContain("R$ 10.000,00");
+    expect(html).not.toContain("R$ 10.040,00");
+    expect(html).not.toContain("R$ 10.099,99");
+    expect(html).not.toContain("prévia");
+    expect(html).not.toContain("sem o rendimento");
+
+    const previa = await (await pedir(banco, "s@teste.invalid", "/morador?casa=4")).text();
+    expect(previa).toContain("R$ 10.000,00");
+    expect(previa).not.toContain("R$ 10.099,99");
+
+    const painel = await (await pedir(banco, "s@teste.invalid", "/sindico")).text();
+    expect(painel).toContain("R$ 10.099,99");
   });
 });
