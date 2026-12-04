@@ -1,7 +1,7 @@
 import { DetalheObra, ListaObras } from "../web/obras";
 import { listarObras, obterAnexo, obterObra } from "../dados/obras";
 import { CartaoFundo } from "../web/fundo";
-import { saldoFundoEmTela } from "../dados/fundo";
+import { saldoFundoPublicado } from "../dados/fundo";
 import { Hono } from "hono";
 import { raw } from "hono/html";
 import type { Ambiente } from "../types";
@@ -80,7 +80,7 @@ morador.get("/", async (c) => {
   const [[minha], publicados, fundo] = await Promise.all([
     pendencias(c.env.DB, atual, casa),
     mesesPublicados(c.env.DB),
-    saldoFundoEmTela(c.env.DB, hojeEmBrasilia()),
+    saldoFundoPublicado(c.env.DB, hojeEmBrasilia()),
   ]);
   const ultimo = publicados[0];
   const [resumo, gastos] = ultimo ? await Promise.all([resumoPublicado(c.env.DB, ultimo), despesasPorCategoria(c.env.DB, ultimo)]) : [undefined, []];
@@ -141,7 +141,7 @@ morador.get("/", async (c) => {
         )}
       </section>
 
-      <CartaoFundo saldo={fundo} />
+      {fundo && <CartaoFundo saldo={fundo} />}
 
       {resumo ? (
         <>

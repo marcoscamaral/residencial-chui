@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { dataDeReferencia, mesCurto, saldoDoFundo, ultimaPosicao, validarPosicaoAvulsa, type PosicaoFundo } from "../src/domain/fundo";
+import { dataDeReferencia, mesCurto, saldoDoFundo, saldoPublicadoDoFundo, ultimaPosicao, validarPosicaoAvulsa, type PosicaoFundo } from "../src/domain/fundo";
 import { lerOfx, lerSaldoAplicacao } from "../src/domain/ofx";
 
 const fech = (data: string, valor: number): PosicaoFundo => ({ data, valor, origem: "FECHAMENTO" });
@@ -99,5 +99,27 @@ describe("saldo da aplicação no arquivo do banco (#57)", () => {
 <POSOTHER><INVPOS><SECID><UNIQUEID>RDB2</UNIQUEID></SECID><HELDINACCT>CASH</HELDINACCT><POSTYPE>LONG</POSTYPE><UNITS>1</UNITS><UNITPRICE>2085.32</UNITPRICE><MKTVAL>2085.32</MKTVAL><DTPRICEASOF>20261130</DTPRICEASOF></INVPOS></POSOTHER>
 </INVPOSLIST></INVSTMTRS></INVSTMTTRNRS></INVSTMTMSGSRSV1></OFX>`;
     expect(lerSaldoAplicacao(inv)).toEqual({ data: "2026-11-30", valor: 1_008_532 });
+  });
+});
+
+describe("morador vê só o mês publicado (#64)", () => {
+  const fechamentos = [
+    { competencia: "2026-09", saldo: 1_000_000 },
+    { competencia: "2026-10", saldo: 1_004_000 },
+  ];
+
+  it("sem mês publicado: sem card", () => {
+    expect(saldoPublicadoDoFundo({ hoje: "2026-12-02", publicados: [], fechamentos })).toBeUndefined();
+  });
+
+  it("mostra o saldo do fechamento do último publicado, sem prévia nem 'sem o rendimento'", () => {
+    // out/2026 fechado e ainda não publicado: o morador continua vendo set/2026
+    const s = saldoPublicadoDoFundo({ hoje: "2026-12-02", publicados: ["2026-09"], fechamentos });
+    expect(s).toMatchObject({ data: "2026-09-30", competencia: "2026-09", valor: 1_000_000, previa: false, semRendimentoDesde: undefined, base: { origem: "FECHAMENTO" } });
+    expect(saldoPublicadoDoFundo({ hoje: "2026-12-02", publicados: ["2026-09", "2026-10"], fechamentos })).toMatchObject({ competencia: "2026-10", valor: 1_004_000 });
+  });
+
+  it("mês publicado do mês corrente não entra (só até o mês anterior)", () => {
+    expect(saldoPublicadoDoFundo({ hoje: "2026-10-15", publicados: ["2026-09", "2026-10"], fechamentos })).toMatchObject({ competencia: "2026-09" });
   });
 });
