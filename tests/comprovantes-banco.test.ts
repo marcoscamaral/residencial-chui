@@ -31,6 +31,20 @@ describe("justificativa sem comprovante no banco (#54)", () => {
     expect(await justificarSemComprovante(db, pequena, "Caixinha de Natal", u)).toMatchObject({ ok: false, erro: expect.stringMatching(/fechado/) });
   });
 
+  it("recusa: categoria que não exige comprovante e despesa que já tem comprovante", async () => {
+    const { db, sqlite } = d1DeTeste();
+    const u = sindico(sqlite);
+    const tarifa = lancar(sqlite, { data: "2027-12-28", categoria: "Tarifas bancárias e anuidade do cartão", valor: -1_290 });
+    const comComprovante = lancar(sqlite, { data: "2027-12-20", categoria: "Outras despesas", valor: -5_000 });
+    sqlite
+      .prepare("INSERT INTO comprovante (lancamento_id, arquivo_path, content_type, nome_original, enviado_por) VALUES (?1, 'x.pdf', 'application/pdf', 'x.pdf', ?2)")
+      .run(comComprovante, u);
+    expect(await justificarSemComprovante(db, tarifa, "Caixinha de Natal", u)).toMatchObject({ ok: false, erro: expect.stringMatching(/não exige/) });
+    expect(await justificarSemComprovante(db, comComprovante, "Caixinha de Natal", u)).toMatchObject({ ok: false, erro: expect.stringMatching(/já tem comprovante/) });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM justificativa_sem_comprovante").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM auditoria WHERE entidade = 'justificativa_sem_comprovante'").get()).toEqual({ n: 0 });
+  });
+
   it("a justificativa acompanha o lançamento novo na reclassificação", async () => {
     const { db, sqlite } = d1DeTeste();
     const u = sindico(sqlite);
