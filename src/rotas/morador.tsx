@@ -24,21 +24,23 @@ import {
 } from "../dados/morador";
 
 /**
- * Área do morador (somente leitura). Morador vê a própria casa e a prestação de contas publicada;
- * o síndico pode pré-visualizar como uma casa (?casa=N).
+ * Área do morador (somente leitura). Morador vê a própria casa e a prestação de contas publicada.
+ * O síndico é morador (#53): sem ?casa vê a própria casa, como qualquer morador; com ?casa=N pré-visualiza outra.
  */
 export const morador = new Hono<Ambiente & { Variables: { casa: number; sufixo: string } }>();
 
 morador.use("*", async (c, next) => {
   const u = c.get("usuario")!;
-  if (u.perfil === "MORADOR") {
+  const previa = u.sindico ? lerUnidade(c.req.query("casa") ?? "") : undefined;
+  if (previa !== undefined || (u.sindico && !u.unidade_id)) {
+    // Pré-visualização do síndico (ou síndico antigo ainda sem casa).
+    const casa = previa ?? 1;
+    c.set("casa", casa);
+    c.set("sufixo", `?casa=${casa}`);
+  } else {
     if (!u.unidade_id) return c.text("Seu acesso ainda não está ligado a uma casa. Fale com o síndico.", 403);
     c.set("casa", u.unidade_id);
     c.set("sufixo", "");
-  } else {
-    const casa = lerUnidade(c.req.query("casa") ?? "1") ?? 1;
-    c.set("casa", casa);
-    c.set("sufixo", `?casa=${casa}`);
   }
   return next();
 });
@@ -53,8 +55,9 @@ const COPIAR = `
     });
   });`;
 
-function AvisoPrevia(props: { casa: number; perfil: string }) {
-  if (props.perfil === "MORADOR") return null;
+/** Aviso só na pré-visualização (com ?casa); na própria casa, o síndico vê o mesmo que qualquer morador. */
+function AvisoPrevia(props: { casa: number; sufixo: string }) {
+  if (!props.sufixo) return null;
   return (
     <div class="aviso info">
       Pré-visualização do síndico como Casa {props.casa}. Trocar:{" "}
@@ -90,8 +93,8 @@ morador.get("/", async (c) => {
   const nomeAtual = nomeDaCompetencia(atual).split(" ")[0]!.toLowerCase();
 
   return c.html(
-    <Layout titulo="Início" abaMorador="inicio" sufixo={c.get("sufixo")}>
-      <AvisoPrevia casa={casa} perfil={c.get("usuario")!.perfil} />
+    <Layout titulo="Início" abaMorador="inicio" sufixo={c.get("sufixo")} sindico={c.get("usuario")!.sindico}>
+      <AvisoPrevia casa={casa} sufixo={c.get("sufixo")} />
       <header class="topo">
         <div>
           <span class="sub">Residencial Chuí</span>
@@ -185,8 +188,8 @@ morador.get("/prestacao", async (c) => {
   const resumos = await Promise.all(meses.map((m) => resumoPublicado(c.env.DB, m)));
   const s = c.get("sufixo");
   return c.html(
-    <Layout titulo="Prestação de contas" abaMorador="prestacao" sufixo={s}>
-      <AvisoPrevia casa={c.get("casa")} perfil={c.get("usuario")!.perfil} />
+    <Layout titulo="Prestação de contas" abaMorador="prestacao" sufixo={s} sindico={c.get("usuario")!.sindico}>
+      <AvisoPrevia casa={c.get("casa")} sufixo={c.get("sufixo")} />
       <header class="topo">
         <div>
           <span class="sub">Meses fechados pelo síndico</span>
@@ -243,7 +246,7 @@ morador.get("/prestacao/:mes/comprovantes", async (c) => {
   const lista = await despesasPublicadas(c.env.DB, mes);
   const s = c.get("sufixo");
   return c.html(
-    <Layout titulo="Comprovantes" abaMorador="prestacao" sufixo={s}>
+    <Layout titulo="Comprovantes" abaMorador="prestacao" sufixo={s} sindico={c.get("usuario")!.sindico}>
       <a class="voltar" href={`/morador/prestacao${s}`}>‹ Prestação de contas</a>
       <header class="topo">
         <div>

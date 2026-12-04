@@ -9,6 +9,9 @@ const ABAS: { id: AbaSindico; nome: string; href: string }[] = [
   { id: "cobrancas", nome: "Cobranças", href: "/sindico/cobrancas" },
   { id: "fechamento", nome: "Fechamento", href: "/sindico/fechamento" },
 ];
+// O síndico é morador (#53): o menu do síndico leva à própria casa, e o do morador, ao painel.
+const MINHA_CASA = { nome: "Minha casa", href: "/morador" };
+const PAINEL_SINDICO = { nome: "Painel do síndico", href: "/sindico" };
 
 const CSS = `
   :root { --fundo:#F5F6F3; --texto:#17201B; --sub:#56615B; --verde:#1F6F54; --verde-escuro:#1F4D3D;
@@ -71,7 +74,7 @@ const CSS = `
 /** Layout base, mobile-first, com as cores aprovadas no protótipo. */
 export type AbaMorador = "inicio" | "prestacao";
 
-export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: AbaMorador; sufixo?: string; children: Child }) {
+export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: AbaMorador; sufixo?: string; sindico?: boolean; children: Child }) {
   return (
     <html lang="pt-BR">
       <head>
@@ -95,6 +98,7 @@ export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: A
                 {nome}
               </a>
             ))}
+            {props.sindico && <a href={PAINEL_SINDICO.href}>{PAINEL_SINDICO.nome}</a>}
           </nav>
         )}
         {props.aba && (
@@ -104,6 +108,7 @@ export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: A
                 {a.nome}
               </a>
             ))}
+            <a href={MINHA_CASA.href}>{MINHA_CASA.nome}</a>
           </nav>
         )}
       </body>

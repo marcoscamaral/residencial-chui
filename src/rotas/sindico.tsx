@@ -4,6 +4,7 @@ import type { Ambiente } from "../types";
 import { Aviso, Layout } from "../web/layout";
 import { CartaoFundo } from "../web/fundo";
 import { informarPosicao, saldoFundoEmTela } from "../dados/fundo";
+import { listarSindicos } from "../dados/casas";
 import { lerValor } from "../domain/fechamento";
 import { validarPosicaoAvulsa } from "../domain/fundo";
 import { resumoPainel } from "../dados/painel";
@@ -27,7 +28,7 @@ import { obterComprovante } from "../dados/classificacao";
 export const sindico = new Hono<Ambiente>();
 
 sindico.use("*", async (c, next) => {
-  if (c.get("usuario")?.perfil !== "SINDICO") {
+  if (!c.get("usuario")?.sindico) {
     return c.html(
       <Layout titulo="Acesso">
         <h1>Área do síndico</h1>
@@ -57,11 +58,12 @@ sindico.post("/fundo", async (c) => {
 sindico.get("/", async (c) => {
   const competencia = competenciaAtual();
   await garantirContribuicoes(c.env.DB, competencia);
-  const [r, pendentes, concs, fundo] = await Promise.all([
+  const [r, pendentes, concs, fundo, sindicos] = await Promise.all([
     resumoPainel(c.env.DB, competencia),
     contarPendentes(c.env.DB),
     conciliacoes(c.env.DB),
     saldoFundoEmTela(c.env.DB, hojeEmBrasilia()),
+    listarSindicos(c.env.DB),
   ]);
   const comDiferenca = concs.filter((m) => m.diferenca !== 0);
   const nomeMes = nomeDaCompetencia(competencia);
@@ -161,6 +163,20 @@ sindico.get("/", async (c) => {
         ) : (
           <span class="sub">As contribuições do mês ainda não foram geradas.</span>
         )}
+      </section>
+
+      <section class="cartao" aria-label="Síndicos ativos">
+        <div class="cab">
+          <h2>Síndicos ativos</h2>
+          <a href="/sindico/casas">Casas</a>
+        </div>
+        {sindicos.map((s) => (
+          <div class="linha">
+            <span class="titulo">{s.nome}</span>
+            <span class="sub">{s.unidadeId ? `Casa ${s.unidadeId}` : "sem casa: vincule em Casas"}</span>
+          </div>
+        ))}
+        <span class="pequeno">Para indicar um novo síndico, abra a casa do morador e use “Tornar síndico”.</span>
       </section>
 
       <section class="cartao">
