@@ -61,6 +61,8 @@ const CSS = `
   .aviso.erro { background:#FDECEA; color:#8A1C12; }
   .aviso.ok { background:#E6F2EC; color:var(--verde-escuro); }
   .aviso.info { background:#FFF6E5; color:var(--alerta); }
+  .selo { display:inline-block; border-radius:99px; padding:1px 8px; font-size:11px; font-weight:600; background:#FFF6E5; color:var(--alerta); }
+  textarea { border:1px solid #D5DAD3; border-radius:10px; padding:10px 12px; font:15px Inter, system-ui, sans-serif; background:var(--branco); resize:vertical; }
   nav.menu { position:fixed; left:0; right:0; bottom:0; height:72px; background:var(--branco); border-top:1px solid var(--borda); display:flex; }
   nav.menu a { flex:1; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:500; color:var(--sub); text-decoration:none; }
   nav.menu a.ativa { font-weight:700; color:var(--verde); }

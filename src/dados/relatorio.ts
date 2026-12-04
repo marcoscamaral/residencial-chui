@@ -2,6 +2,7 @@ import type { Competencia } from "../domain/calendario";
 import { ultimoDiaDoMes } from "../domain/fechamento";
 import { mesVizinho } from "../domain/lancamentos";
 import { CATEGORIA_A_CLASSIFICAR } from "../domain/classificacao";
+import { motivoSemComprovante } from "../domain/comprovantes";
 
 /**
  * Números de um mês para a prestação de contas (PDF e telas do morador).
@@ -15,10 +16,26 @@ export interface RelatorioMensal {
   resultado: number;
   receitasPorCategoria: { categoria: string; valor: number }[];
   despesasPorCategoria: { categoria: string; valor: number }[];
-  listaDespesas: { id: number; data: string; descricao: string; categoria: string; valor: number; comprovante: boolean }[];
+  listaDespesas: DespesaDoRelatorio[];
   fundo: { saldo: number; rendimento: number; aplicacoes: number };
   contribuicoes: { pagas: number; total: number; emAberto: number; recebidoAnteriores: number; recebidoAdiantado: number };
   reembolsos: { novos: { descricao: string; valor: number }[]; pagosPorPix: number; abatidos: number };
+}
+
+/**
+ * Despesa na prestação de contas. Sem comprovante em categoria que exige: selo "Sem comprovante"
+ * com o motivo (histórico anterior a 2027 ou a justificativa do síndico, #54). Nada fica escondido.
+ */
+export interface DespesaDoRelatorio {
+  id: number;
+  data: string;
+  descricao: string;
+  categoria: string;
+  valor: number;
+  comprovante: boolean;
+  exigeComprovante: boolean;
+  /** Preenchido quando a categoria exige comprovante e a despesa não tem. */
+  semComprovante: string | null;
 }
 
 const ATIVO = `l.estorno_de_id IS NULL AND NOT EXISTS (SELECT 1 FROM lancamento x WHERE x.estorno_de_id = l.id)`;
@@ -53,7 +70,8 @@ export async function relatorioMensal(db: D1Database, c: Competencia): Promise<R
     db
       .prepare(
         `SELECT l.id, l.data, l.descricao_publica AS descricao, c.nome AS categoria, -l.valor_centavos AS valor,
-                EXISTS (SELECT 1 FROM comprovante p WHERE p.lancamento_id = l.id) AS comprovante
+                EXISTS (SELECT 1 FROM comprovante p WHERE p.lancamento_id = l.id) AS comprovante, c.exige_comprovante AS exige,
+                (SELECT j.texto FROM justificativa_sem_comprovante j WHERE j.lancamento_id = l.id) AS justificativa
          FROM lancamento l JOIN categoria c ON c.id = l.categoria_id
          WHERE substr(l.data, 1, 7) = ?1 AND l.tipo = 'DESPESA' AND ${ATIVO}
          ORDER BY l.data, l.id`,
@@ -110,7 +128,14 @@ export async function relatorioMensal(db: D1Database, c: Competencia): Promise<R
     resultado: t.receitas - t.despesas,
     receitasPorCategoria: cats.filter((x) => x.tipo === "RECEITA").map((x) => ({ categoria: x.categoria, valor: x.valor })),
     despesasPorCategoria: cats.filter((x) => x.tipo === "DESPESA").map((x) => ({ categoria: x.categoria, valor: -x.valor })),
-    listaDespesas: (despesas!.results as RelatorioMensal["listaDespesas"]).map((d) => ({ ...d, comprovante: Boolean(d.comprovante) })),
+    listaDespesas: (despesas!.results as (Omit<DespesaDoRelatorio, "exigeComprovante" | "semComprovante"> & { exige: number; justificativa: string | null })[]).map(
+      ({ exige, justificativa, ...d }) => ({
+        ...d,
+        comprovante: Boolean(d.comprovante),
+        exigeComprovante: Boolean(exige),
+        semComprovante: exige && !d.comprovante ? motivoSemComprovante({ data: d.data, valor: d.valor, justificativa }) : null,
+      }),
+    ),
     fundo: { saldo: lista.find((x) => x.id === 2)?.final ?? 0, rendimento: f.rendimento, aplicacoes: f.aplicacoes },
     contribuicoes: { pagas: k.pagas, total: k.total, emAberto: k.emAberto, recebidoAnteriores: r.anteriores, recebidoAdiantado: r.adiantado },
     reembolsos: { novos: reembNovos!.results as { descricao: string; valor: number }[], pagosPorPix: m.pix, abatidos: m.abatido },
@@ -136,7 +161,9 @@ export interface RelatorioSemestral {
   receitas: number;
   despesas: number;
   despesasPorCategoria: { categoria: string; valor: number }[];
-  maioresGastos: { data: string; descricao: string; categoria: string; valor: number }[];
+  maioresGastos: { data: string; descricao: string; categoria: string; valor: number; semComprovante: string | null }[];
+  /** Despesas do semestre sem comprovante, com o motivo (#54). */
+  semComprovante: { data: string; descricao: string; valor: number; motivo: string }[];
   contribuicoes: { pagas: number; total: number; emAberto: number };
   reembolsos: number;
   chamadasExtras: number;
@@ -170,7 +197,11 @@ export async function relatorioSemestral(db: D1Database, semestre: string, compe
       .flatMap((m) => m.listaDespesas)
       .sort((a, b) => b.valor - a.valor)
       .slice(0, 5)
-      .map(({ data, descricao, categoria, valor }) => ({ data, descricao, categoria, valor })),
+      .map(({ data, descricao, categoria, valor, semComprovante }) => ({ data, descricao, categoria, valor, semComprovante })),
+    semComprovante: meses
+      .flatMap((m) => m.listaDespesas)
+      .filter((d) => d.semComprovante)
+      .map((d) => ({ data: d.data, descricao: d.descricao, valor: d.valor, motivo: d.semComprovante! })),
     contribuicoes: contrib ?? { total: 0, pagas: 0, emAberto: 0 },
     reembolsos: meses.reduce((s, m) => s + m.reembolsos.novos.reduce((t, x) => t + x.valor, 0), 0),
     chamadasExtras: meses.reduce((s, m) => s + (m.receitasPorCategoria.find((x) => x.categoria === "Chamada extra (rateio)")?.valor ?? 0), 0),

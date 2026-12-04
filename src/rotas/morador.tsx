@@ -253,10 +253,13 @@ morador.get("/prestacao/:mes/comprovantes", async (c) => {
                 {formatarData(d.data, true)} · {d.categoria} ·{" "}
                 {d.comprovante ? (
                   <a class="acao" href={`/morador/comprovantes/${d.id}${s}`} target="_blank" rel="noopener">comprovante</a>
+                ) : d.semComprovante ? (
+                  <span class="selo">Sem comprovante</span>
                 ) : (
-                  "sem comprovante (não exigido)"
+                  "comprovante não exigido"
                 )}
               </span>
+              {d.semComprovante && <span class="pequeno">Motivo: {d.semComprovante}</span>}
             </div>
             <span class="valor despesa">− {formatarBRL(d.valor)}</span>
           </div>

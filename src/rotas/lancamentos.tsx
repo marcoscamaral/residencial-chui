@@ -6,7 +6,14 @@ import { competenciaAtual, formatarData, nomeDaCompetencia } from "../domain/cal
 import { mesVizinho, totaisDoMes, type Conciliacao } from "../domain/lancamentos";
 import { resumirMemo } from "../domain/pix";
 import { listarCategorias } from "../dados/categorias";
-import { anexarComprovante, despesasSemComprovante } from "../dados/comprovantes";
+import { anexarComprovante, comprovanteDoLancamento, despesasSemComprovante, justificarSemComprovante, type DespesaSemComprovante } from "../dados/comprovantes";
+import {
+  JUSTIFICATIVA_MAX,
+  JUSTIFICATIVA_MIN,
+  MOTIVO_HISTORICO,
+  TEXTO_LIMITE_VALOR,
+  situacaoSemComprovante,
+} from "../domain/comprovantes";
 import { validarComprovante } from "../domain/classificacao";
 import { hojeEmBrasilia } from "../domain/calendario";
 import { conciliacoes, estornar, listarDoMes, trocarCategoria, obterLancamento, ultimoMesComMovimento, type LancamentoTela } from "../dados/lancamentos";
@@ -117,12 +124,12 @@ lancamentos.get("/", async (c) => {
       </section>
 
       <CartaoConciliacao c={conc} competencia={competencia} />
-      {semComprovante.length > 0 && (
+      {pendentesComprovante(semComprovante) > 0 && (
         <a class="aviso info linha" href={`/sindico/lancamentos/sem-comprovante?mes=${competencia}`} style="text-decoration:none">
           <span>
-            {semComprovante.length} {semComprovante.length === 1 ? "despesa" : "despesas"} sem comprovante
+            {pendentesComprovante(semComprovante)} {pendentesComprovante(semComprovante) === 1 ? "despesa" : "despesas"} sem comprovante
           </span>
-          <strong>Anexar ›</strong>
+          <strong>Resolver ›</strong>
         </a>
       )}
 
@@ -159,39 +166,106 @@ lancamentos.get("/", async (c) => {
   );
 });
 
-/** RN07: despesas sem comprovante do mês. */
+/** Despesas que ainda bloqueiam o fechamento: acima de R$ 100,00 ou sem justificativa (#54). */
+function pendentesComprovante(lista: DespesaSemComprovante[]): number {
+  return lista.filter((d) => d.situacao === "FALTA" || d.situacao === "A_JUSTIFICAR").length;
+}
+
+/** Formulário de justificativa (despesa de até R$ 100,00 sem comprovante, #54). */
+function FormJustificativa(props: { id: number; atual: string | null; voltar: string }) {
+  return (
+    <form class="campos" method="post" action={`/sindico/lancamentos/${props.id}/justificativa`} onsubmit="this.querySelector('[type=submit]').disabled = true">
+      <input type="hidden" name="voltar" value={props.voltar} />
+      <label>
+        Justificativa (aparece na prestação de contas)
+        <textarea name="justificativa" rows={2} required minlength={JUSTIFICATIVA_MIN} maxlength={JUSTIFICATIVA_MAX} placeholder="Ex.: Caixinha de Natal do coletor de lixo">
+          {props.atual ?? ""}
+        </textarea>
+      </label>
+      <button class="botao secundario" type="submit">{props.atual ? "Trocar justificativa" : "Justificar"}</button>
+    </form>
+  );
+}
+
+/** RN07 + #54: despesas sem comprovante do mês — pendentes (anexar ou justificar) e dispensadas (com o motivo). */
 lancamentos.get("/sem-comprovante", async (c) => {
   const mes = c.req.query("mes");
   const competencia = mes && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes) ? mes : ((await ultimoMesComMovimento(c.env.DB)) ?? competenciaAtual());
   const lista = await despesasSemComprovante(c.env.DB, competencia);
+  const voltar = c.req.query("voltar")?.startsWith("/sindico/") ? c.req.query("voltar")! : `/sindico/lancamentos?mes=${competencia}`;
+  const aqui = `/sindico/lancamentos/sem-comprovante?mes=${competencia}&voltar=${encodeURIComponent(voltar)}`;
+  const pendentes = lista.filter((d) => d.situacao === "FALTA" || d.situacao === "A_JUSTIFICAR");
+  const dispensadas = lista.filter((d) => d.situacao === "HISTORICO" || d.situacao === "JUSTIFICADA");
   return c.html(
     <Layout titulo="Despesas sem comprovante" aba="lancamentos">
-      <a class="voltar" href={c.req.query("voltar")?.startsWith("/sindico/") ? c.req.query("voltar")! : `/sindico/lancamentos?mes=${competencia}`}>‹ Voltar</a>
+      <a class="voltar" href={voltar}>‹ Voltar</a>
       <header class="topo">
         <div>
           <span class="sub">{nomeDaCompetencia(competencia)}</span>
           <h1>Sem comprovante</h1>
         </div>
       </header>
-      {lista.length === 0 ? (
-        <div class="aviso ok">Todas as despesas do mês têm comprovante.</div>
-      ) : (
-        <div class="lista">
-          {lista.map((d) => (
-            <a class="item linha" href={`/sindico/lancamentos/${d.id}`}>
-              <div>
-                <span class="titulo">{d.descricao}</span>
-                <span class="pequeno">
-                  {formatarData(d.data, true)} · {d.categoria} · anexar ›
-                </span>
+      <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
+      {lista.length === 0 && <div class="aviso ok">Todas as despesas do mês têm comprovante.</div>}
+      {lista.length > 0 && pendentes.length === 0 && <div class="aviso ok">Nada bloqueia o fechamento: as despesas abaixo estão dispensadas de comprovante.</div>}
+      {pendentes.length > 0 && (
+        <section class="cartao">
+          <h2>Pendentes</h2>
+          <span class="pequeno">
+            Despesa de até {TEXTO_LIMITE_VALOR} pode ficar sem comprovante com uma justificativa. Acima disso, anexe o comprovante.
+          </span>
+          <div class="lista">
+            {pendentes.map((d) => (
+              <div class="item">
+                <a class="linha" href={`/sindico/lancamentos/${d.id}`} style="text-decoration:none;color:inherit">
+                  <div>
+                    <span class="titulo">{d.descricao}</span>
+                    <span class="pequeno">
+                      {formatarData(d.data, true)} · {d.categoria} · anexar ›
+                    </span>
+                  </div>
+                  <Valor valor={d.valor} />
+                </a>
+                {d.situacao === "A_JUSTIFICAR" && <FormJustificativa id={d.id} atual={d.justificativa} voltar={aqui} />}
               </div>
-              <Valor valor={d.valor} />
-            </a>
-          ))}
-        </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {dispensadas.length > 0 && (
+        <section class="cartao">
+          <h2>Dispensadas</h2>
+          <div class="lista">
+            {dispensadas.map((d) => (
+              <div class="item">
+                <a class="linha" href={`/sindico/lancamentos/${d.id}`} style="text-decoration:none;color:inherit">
+                  <div>
+                    <span class="titulo">{d.descricao}</span>
+                    <span class="pequeno">
+                      {formatarData(d.data, true)} · {d.categoria} · <span class="selo">Sem comprovante</span>
+                    </span>
+                    <span class="pequeno">Motivo: {d.situacao === "HISTORICO" ? MOTIVO_HISTORICO : d.justificativa}</span>
+                  </div>
+                  <Valor valor={d.valor} />
+                </a>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </Layout>,
   );
+});
+
+lancamentos.post("/:id/justificativa", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return c.notFound();
+  const form = await c.req.parseBody();
+  const voltar = String(form.voltar ?? "").startsWith("/sindico/") ? String(form.voltar) : `/sindico/lancamentos/${id}`;
+  const sep = voltar.includes("?") ? "&" : "?";
+  const r = await justificarSemComprovante(c.env.DB, id, String(form.justificativa ?? ""), c.get("usuario")!.id);
+  if (!r.ok) return c.redirect(`${voltar}${sep}erro=${encodeURIComponent(r.erro)}`, 303);
+  return c.redirect(`${voltar}${sep}ok=${encodeURIComponent("Justificativa gravada.")}`, 303);
 });
 
 lancamentos.get("/:id", async (c) => {
@@ -206,6 +280,8 @@ lancamentos.get("/:id", async (c) => {
   const podeTrocar = podeEstornar && l.tipo !== "MOVIMENTACAO";
   const categorias = podeTrocar ? (await listarCategorias(c.env.DB)).filter((k) => k.tipo === l.tipo) : [];
   const contrapartidas = dados.mesmaLinha.filter((x) => x.id !== l.id && !x.estornado);
+  const comp = await comprovanteDoLancamento(c.env.DB, l.id);
+  const situacao = situacaoSemComprovante({ data: l.data, valor: l.valor, justificativa: comp.justificativa });
 
   return c.html(
     <Layout titulo="Lançamento" aba="lancamentos">
@@ -240,6 +316,23 @@ lancamentos.get("/:id", async (c) => {
         )}
         {l.estornoDeId && <a class="acao" href={`/sindico/lancamentos/${l.estornoDeId}`}>Ver lançamento original</a>}
       </section>
+
+      {ativo && l.tipo === "DESPESA" && !l.comprovante && comp.exige && (
+        <section class="cartao">
+          <h2>Sem comprovante</h2>
+          {situacao === "HISTORICO" && <span class="pequeno">Dispensado: {MOTIVO_HISTORICO.toLowerCase()}. Anexar o comprovante continua possível.</span>}
+          {situacao === "FALTA" && <span class="pequeno">Acima de {TEXTO_LIMITE_VALOR}: anexe o comprovante para fechar o mês.</span>}
+          {(situacao === "A_JUSTIFICAR" || situacao === "JUSTIFICADA") &&
+            (comp.fechado ? (
+              <span class="pequeno">Justificativa: {comp.justificativa ?? "—"} (mês fechado)</span>
+            ) : (
+              <>
+                <span class="pequeno">Até {TEXTO_LIMITE_VALOR}: pode ficar sem comprovante com uma justificativa, que aparece na prestação de contas.</span>
+                <FormJustificativa id={l.id} atual={comp.justificativa} voltar={`/sindico/lancamentos/${l.id}`} />
+              </>
+            ))}
+        </section>
+      )}
 
       {ativo && l.tipo === "DESPESA" && (
         <details class="cartao" open={!l.comprovante}>

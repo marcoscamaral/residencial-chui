@@ -40,12 +40,22 @@ export async function pdfMensal(r: RelatorioMensal, fechadoEm: string): Promise<
 
   if (r.listaDespesas.length) {
     pdf.secao("Despesas do mês");
-    pdf.linha(["Data", "Descrição", "Categoria", "Comprovante", "Valor"], { cabecalho: true, pesos: [0.8, 2.6, 2, 1.1, 1.2] });
+    const pesos = [0.8, 2.6, 2, 1.1, 1.2];
+    pdf.linha(["Data", "Descrição", "Categoria", "Comprovante", "Valor"], { cabecalho: true, pesos });
+    // Sem comprovante (#54): selo com número; o motivo completo vai em nota abaixo da tabela.
+    const notas: string[] = [];
     for (const d of r.listaDespesas) {
-      pdf.linha([formatarData(d.data, true), d.descricao, d.categoria, d.comprovante ? "sim" : "não exigido", `- ${formatarBRL(d.valor)}`], {
-        tom: "despesa",
-        pesos: [0.8, 2.6, 2, 1.1, 1.2],
-      });
+      let selo = d.comprovante ? "sim" : "não exigido";
+      if (d.semComprovante) {
+        notas.push(`(${notas.length + 1}) ${formatarData(d.data, true)} · ${d.descricao}: ${d.semComprovante}`);
+        selo = `sem (${notas.length})`;
+      }
+      pdf.linha([formatarData(d.data, true), d.descricao, d.categoria, selo, `- ${formatarBRL(d.valor)}`], { tom: "despesa", pesos });
+    }
+    if (notas.length) {
+      pdf.espaco(2);
+      pdf.paragrafo("Sem comprovante, e por quê:");
+      for (const n of notas) pdf.paragrafo(n);
     }
   }
 

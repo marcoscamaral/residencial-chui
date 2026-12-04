@@ -4,6 +4,7 @@ import { competencias } from "../domain/contribuicoes";
 import { mesVizinho } from "../domain/lancamentos";
 import { auditar } from "./auditoria";
 import { despesasSemComprovante } from "./comprovantes";
+import { resumirSemComprovante } from "../domain/comprovantes";
 import { conciliacoes } from "./lancamentos";
 import { relatorioMensal, temProvisorio } from "./relatorio";
 import { pdfMensal } from "../pdf/mensal";
@@ -70,7 +71,7 @@ export async function previaFechamento(db: D1Database, c: Competencia, meses: Me
     competencia: c,
     anteriorFechado: anterior ? anterior.status === "FECHADA" : null,
     pendentes: conc?.pendentes ?? 0,
-    semComprovante: sem.length,
+    semComprovante: resumirSemComprovante(sem),
     extrato: conc ? { periodoFim: conc.periodoFim, saldoExtrato: conc.saldoExtrato, saldoCalculado: conc.saldoCalculado } : null,
   });
   const corrente = rel.contas.find((k) => k.id === 1)!;

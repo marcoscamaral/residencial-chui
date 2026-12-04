@@ -1,5 +1,6 @@
 import {
   atualizaProvisorio,
+  CONTA,
   planejarClassificacao,
   TIPOS_COMPROVANTE,
   type CategoriaRef,
@@ -18,6 +19,7 @@ import {
 import { alocarPagamento } from "../domain/reembolsos";
 import { hojeEmBrasilia } from "../domain/calendario";
 import { auditar } from "./auditoria";
+import { copiarJustificativa } from "./comprovantes";
 import { recalcularCasa, statementsDesfazer } from "./baixa";
 import { listarCategorias } from "./categorias";
 import { reembolsosAbertos, recalcularReembolsos } from "./reembolsos";
@@ -256,6 +258,18 @@ export async function statementsDefinir(
            WHERE ${vale}`,
         )
         .bind(l.conta, opcoes.dataCorrecao ?? l.data, l.tipo, l.categoria, l.valor, l.descricao, usuarioId, l.unidadeId, linha.id, token),
+    );
+  }
+
+  // #54: a justificativa de "sem comprovante" acompanha a despesa reclassificada (como o comprovante).
+  const antigaDespesa = dep.ativos.find((a) => a.conta === CONTA.CORRENTE);
+  if (!provisorio && antigaDespesa && c.tipo === "DESPESA") {
+    stmts.push(
+      copiarJustificativa(
+        db,
+        antigaDespesa.id,
+        `(SELECT id FROM lancamento WHERE linha_extrato_id = ${Number(linha.id)} AND conta_id = 1 AND estorno_de_id IS NULL ORDER BY id DESC LIMIT 1)`,
+      ),
     );
   }
 
