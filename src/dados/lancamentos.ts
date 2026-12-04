@@ -1,4 +1,4 @@
-import type { Competencia } from "../domain/calendario";
+import { hojeEmBrasilia, type Competencia } from "../domain/calendario";
 import { conciliar, planejarEstorno, planejarTrocaDeCategoria, type Conciliacao, type LancamentoBase } from "../domain/lancamentos";
 import { auditar } from "./auditoria";
 import { copiarJustificativa } from "./comprovantes";
@@ -172,12 +172,14 @@ export async function conciliacoes(db: D1Database, competencia?: Competencia): P
 }
 
 /** Mês mais recente com lançamento ou extrato (para abrir a tela de lançamentos). */
-export async function ultimoMesComMovimento(db: D1Database): Promise<Competencia | null> {
+export async function ultimoMesComMovimento(db: D1Database, hoje: string = hojeEmBrasilia()): Promise<Competencia | null> {
+  // #69: parcelas do cartão a vencer têm data futura; a tela abre no último mês com movimento até hoje.
   const r = await db
     .prepare(
-      `SELECT MAX(m) AS m FROM (SELECT MAX(substr(data,1,7)) AS m FROM lancamento
+      `SELECT MAX(m) AS m FROM (SELECT MAX(substr(data,1,7)) AS m FROM lancamento WHERE data <= ?1
                                UNION ALL SELECT MAX(substr(periodo_inicio,1,7)) FROM importacao)`,
     )
+    .bind(hoje)
     .first<{ m: string | null }>();
   return r?.m ?? null;
 }

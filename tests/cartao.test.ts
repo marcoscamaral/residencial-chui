@@ -17,6 +17,7 @@ import { criarObra, obterObra } from "../src/dados/obras";
 import { bancoDeTeste } from "./apoio/banco";
 import { d1DeTeste, lancar, morador, sindico, type D1DeTeste } from "./apoio/d1";
 import { mesesDoSistema, previaFechamento } from "../src/dados/fechamento";
+import { ultimoMesComMovimento } from "../src/dados/lancamentos";
 import { formulario, pedir } from "./apoio/app";
 
 const compra: CompraCartao = {
@@ -281,5 +282,12 @@ describe("cartão: parcela não se reclassifica avulsa (#69)", () => {
     const { recategorizarLote } = await import("../src/dados/recategorizar");
     expect(await trocarCategoria(banco.db, 1, { categoria: "Limpeza", descricao: "" }, u, "2027-01-10")).toMatchObject({ ok: false, erro: expect.stringContaining("cartão") });
     expect(await recategorizarLote(banco.db, [1, 2], "Limpeza", u, "2027-01-10")).toMatchObject({ ok: true, alterados: 0 });
+  });
+
+  it("parcela a vencer não faz a tela de lançamentos abrir num mês futuro", async () => {
+    const { db, sqlite } = d1DeTeste();
+    lancar(sqlite, { data: "2026-11-10", categoria: "Outras despesas", valor: -1_000 });
+    lancar(sqlite, { data: "2027-03-10", categoria: "Outras despesas", valor: -1_000 });
+    expect(await ultimoMesComMovimento(db, "2026-12-04")).toBe("2026-11");
   });
 });
