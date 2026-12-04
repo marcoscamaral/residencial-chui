@@ -5,6 +5,7 @@ import { importarExtrato, importarPosicao, lerArquivo } from "../src/dados/extra
 import { informarPosicao, saldoFundoEmTela, saldoSugeridoNoFechamento } from "../src/dados/fundo";
 import { d1DeTeste, lancar, sindico } from "./apoio/d1";
 import { pedir } from "./apoio/app";
+import { competenciaAtual } from "../src/domain/calendario";
 
 const r2 = { put: async () => null, get: async () => null } as unknown as R2Bucket;
 const bytes = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
@@ -74,8 +75,9 @@ describe("fundo de reserva no banco (#57)", () => {
 });
 
 describe("card do fundo na tela do morador (#64)", () => {
-  // As rotas usam a data de hoje: os meses do cenário ficam sempre no passado.
-  const hoje = new Date().toISOString().slice(0, 7);
+  // As rotas usam a data de hoje em Brasília (hojeEmBrasilia): os meses do cenário ficam sempre no passado.
+  // Usar o mesmo relógio evita falha entre 21h e 23h59 do último dia do mês (UTC já no mês seguinte).
+  const hoje = competenciaAtual();
   const mes = (n: number) => {
     const [a, m] = hoje.split("-").map(Number) as [number, number];
     const d = new Date(Date.UTC(a, m - 1 - n, 1));
