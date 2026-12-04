@@ -15,6 +15,7 @@ import { pixCopiaECola } from "../domain/pix-cobranca";
 import { garantirContribuicoes } from "../dados/contribuicoes";
 import { pendencias } from "../dados/pendencias";
 import { pdfDoMes, pdfDoSemestre } from "../dados/fechamento";
+import { correcoesPublicas, correcoesSemestrePublicas, pdfVersaoAnterior, pdfVersaoSemestre } from "../dados/reabertura";
 import {
   comprovantePublico,
   despesasPorCategoria,
@@ -186,8 +187,18 @@ morador.get("/", async (c) => {
 });
 
 morador.get("/prestacao", async (c) => {
-  const [meses, semestres] = await Promise.all([mesesPublicados(c.env.DB), semestresPublicados(c.env.DB)]);
+  const [meses, semestres, correcoes] = await Promise.all([mesesPublicados(c.env.DB), semestresPublicados(c.env.DB), correcoesPublicas(c.env.DB)]);
   const resumos = await Promise.all(meses.map((m) => resumoPublicado(c.env.DB, m)));
+  const corrSem = await correcoesSemestrePublicas(c.env.DB, new Set(semestres.map((x) => x.periodo)));
+  // #67: mês publicado que foi reaberto. Até a republicação, o morador vê a versão publicada (PDF guardado).
+  const emCorrecao = correcoes.filter((x) => x.situacao === "EM_CORRECAO");
+  const corrigida = new Map(correcoes.filter((x) => x.situacao === "CORRIGIDA").map((x) => [x.competencia, x]));
+  const semEmCorrecao = corrSem.filter((x) => x.situacao === "EM_CORRECAO");
+  const semCorrigido = new Map(corrSem.filter((x) => x.situacao === "CORRIGIDA").map((x) => [x.periodo, x]));
+  const itens = [
+    ...resumos.map((r) => ({ competencia: r.competencia, r, correcao: undefined as (typeof emCorrecao)[number] | undefined })),
+    ...emCorrecao.map((x) => ({ competencia: x.competencia, r: undefined, correcao: x })),
+  ].sort((a, b) => b.competencia.localeCompare(a.competencia));
   const s = c.get("sufixo");
   return c.html(
     <Layout titulo="Prestação de contas" abaMorador="prestacao" sufixo={s} sindico={c.get("usuario")!.sindico}>
@@ -198,19 +209,56 @@ morador.get("/prestacao", async (c) => {
           <h1>Prestação de contas</h1>
         </div>
       </header>
-      {semestres.length > 0 && (
+      {(semestres.length > 0 || semEmCorrecao.length > 0) && (
         <section class="cartao">
           <h2>Semestres</h2>
-          {semestres.map((x) => (
+          {semestres.map((x) => {
+            const corr = semCorrigido.get(x.periodo);
+            return (
+              <div class="linha">
+                <div>
+                  <span class="titulo">{nomeDoSemestre(x.periodo)}</span>
+                  {corr && (
+                    <span class="pequeno">
+                      Corrigido · motivo: {corr.motivo} ·{" "}
+                      <a class="acao" href={`/morador/semestre/${x.periodo}/versao/${corr.versaoId}/pdf${s}`} target="_blank" rel="noopener">versão anterior</a>
+                    </span>
+                  )}
+                </div>
+                <a class="acao" href={`/morador/semestre/${x.periodo}/pdf${s}`} target="_blank" rel="noopener">PDF</a>
+              </div>
+            );
+          })}
+          {semEmCorrecao.map((x) => (
             <div class="linha">
-              <span class="titulo">{nomeDoSemestre(x.periodo)}</span>
-              <a class="acao" href={`/morador/semestre/${x.periodo}/pdf${s}`} target="_blank" rel="noopener">PDF</a>
+              <div>
+                <span class="titulo">{nomeDoSemestre(x.periodo)}</span>
+                <span class="pequeno">
+                  <span class="selo">Em correção</span> desde {formatarData(x.desde)} · motivo: {x.motivo}
+                </span>
+              </div>
+              <a class="acao" href={`/morador/semestre/${x.periodo}/versao/${x.versaoId}/pdf${s}`} target="_blank" rel="noopener">PDF publicado</a>
             </div>
           ))}
         </section>
       )}
-      {resumos.length === 0 && <div class="aviso info">Nenhum mês publicado ainda.</div>}
-      {resumos.map((r, i) => (
+      {itens.length === 0 && <div class="aviso info">Nenhum mês publicado ainda.</div>}
+      {itens.map(({ r, correcao }, i) =>
+        correcao ? (
+          <div class="item" style="display:flex;flex-direction:column;gap:8px">
+            <div class="linha">
+              <span class="titulo" style="font-size:15px;font-weight:600">{nomeDaCompetencia(correcao.competencia)}</span>
+              <span class="selo">Em correção</span>
+            </div>
+            <span class="pequeno">
+              O síndico reabriu este mês em {formatarData(correcao.desde)} para correção. Motivo: {correcao.motivo}. Até a nova publicação, vale a
+              versão publicada:
+            </span>
+            <a class="botao secundario" href={`/morador/prestacao/${correcao.competencia}/versao/${correcao.versaoId}/pdf${s}`} target="_blank" rel="noopener" style="font-size:13px">
+              Baixar a versão publicada (PDF)
+            </a>
+          </div>
+        ) : r ? (
         <details class="item" style="padding:0" open={i === 0}>
           <summary class="linha" style="padding:12px 16px;min-height:64px">
             <div>
@@ -223,6 +271,14 @@ morador.get("/prestacao", async (c) => {
             </span>
           </summary>
           <div style="border-top:1px solid var(--borda);padding:12px 16px 14px;display:flex;flex-direction:column;gap:10px">
+            {corrigida.has(r.competencia) && (
+              <div class="aviso info" style="font-size:13px">
+                Corrigida em {formatarData(corrigida.get(r.competencia)!.corrigidaEm ?? "")} — motivo: {corrigida.get(r.competencia)!.motivo} ·{" "}
+                <a class="acao" href={`/morador/prestacao/${r.competencia}/versao/${corrigida.get(r.competencia)!.versaoId}/pdf${s}`} target="_blank" rel="noopener">
+                  versão anterior
+                </a>
+              </div>
+            )}
             <div class="linha" style="font-size:13px"><span class="sub">Receitas</span><span class="valor receita">+ {formatarBRL(r.receitas)}</span></div>
             <div class="linha" style="font-size:13px"><span class="sub">Despesas</span><span class="valor despesa">− {formatarBRL(r.despesas)}</span></div>
             <div class="linha" style="font-size:13px"><span class="sub">Contribuições recebidas</span><span>{r.pagas} de {r.total}</span></div>
@@ -234,9 +290,11 @@ morador.get("/prestacao", async (c) => {
             </div>
           </div>
         </details>
-      ))}
+        ) : null,
+      )}
       <p class="pequeno" style="margin:4px 2px 0;line-height:1.45">
-        Um mês aparece aqui quando o síndico fecha e publica. Um mês fechado não muda mais.
+        Um mês aparece aqui quando o síndico fecha e publica. Se precisar de correção, o síndico reabre o mês com o motivo registrado e a
+        versão anterior continua disponível.
       </p>
     </Layout>,
   );
@@ -289,6 +347,25 @@ morador.get("/prestacao/:mes/pdf", async (c) => {
   if (!obj) return c.notFound();
   return new Response(obj.body, {
     headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="prestacao-de-contas-${mes}.pdf"`, "Cache-Control": "private, max-age=3600" },
+  });
+});
+
+/** #67: versão publicada guardada de um mês ou semestre que foi corrigido (só versões que os moradores chegaram a ver). */
+morador.get("/prestacao/:mes/versao/:id{[0-9]+}/pdf", async (c) => {
+  const mes = c.req.param("mes");
+  const obj = await pdfVersaoAnterior(c.env, mes, Number(c.req.param("id")), true);
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="prestacao-de-contas-${mes}-versao-publicada.pdf"`, "Cache-Control": "private, max-age=3600" },
+  });
+});
+
+morador.get("/semestre/:periodo/versao/:id{[0-9]+}/pdf", async (c) => {
+  const periodo = c.req.param("periodo");
+  const obj = await pdfVersaoSemestre(c.env, periodo, Number(c.req.param("id")), true);
+  if (!obj) return c.notFound();
+  return new Response(obj.body, {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="prestacao-de-contas-semestre-${periodo}-versao-publicada.pdf"`, "Cache-Control": "private, max-age=3600" },
   });
 });
 

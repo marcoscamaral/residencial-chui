@@ -68,6 +68,6 @@ npx wrangler d1 execute DB --local --command \
 
 - Dinheiro sempre em centavos inteiros.
 - Lançamento nunca é alterado nem apagado (trigger no banco); correção é por estorno.
-- Mês fechado não recebe lançamento nem reabre.
+- Mês fechado não recebe lançamento. Só reabre pelo fluxo de reabertura (#67): motivo registrado, semestre não gerado, PDF anterior guardado.
 - Nenhuma tela ou API do morador expõe o MEMO do extrato nem identifica casa em atraso.
 - Extratos reais e dados pessoais nunca entram no repositório.
