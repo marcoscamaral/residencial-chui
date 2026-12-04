@@ -12,15 +12,10 @@ export interface Visao {
   publico: boolean;
 }
 
-/**
- * Despesas vinculadas à obra (e os estornos delas) que entram na visão. Parcela do cartão a vencer (#69)
- * ainda não é custo realizado: entra quando vence.
- */
+/** Despesas vinculadas à obra (e os estornos delas) que entram na visão. Compra no cartão (#74) soma na data do lançamento. */
 const VINCULADAS = (alias: string, obra: string, publico: boolean) => `
   (${alias}.id IN (SELECT d.lancamento_id FROM obra_despesa d WHERE d.obra_id = ${obra})
    OR ${alias}.estorno_de_id IN (SELECT d.lancamento_id FROM obra_despesa d WHERE d.obra_id = ${obra}))
-  AND NOT (${alias}.data > date('now', '-3 hours')
-           AND (${alias}.id IN (SELECT p.lancamento_id FROM parcela_cartao p) OR ${alias}.estorno_de_id IN (SELECT p.lancamento_id FROM parcela_cartao p)))
   ${publico ? `AND substr(${alias}.data, 1, 7) IN (SELECT ano_mes FROM competencia WHERE status = 'FECHADA' AND publicada_em IS NOT NULL)` : ""}`;
 
 export interface ObraLista {

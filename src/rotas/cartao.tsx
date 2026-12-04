@@ -5,7 +5,7 @@ import { formatarBRL } from "../domain/dinheiro";
 import { formatarData, hojeEmBrasilia, nomeDaCompetencia } from "../domain/calendario";
 import { lerValor } from "../domain/fechamento";
 import { validarComprovante } from "../domain/classificacao";
-import { DESCRICAO_MAX, PARCELAS_MAX } from "../domain/cartao";
+import { DESCRICAO_MAX } from "../domain/cartao";
 import { listarCategorias } from "../dados/categorias";
 import { listarObras } from "../dados/obras";
 import { cancelarCompra, conciliacoesCartao, listarCompras, registrarCompra } from "../dados/cartao";
@@ -22,7 +22,7 @@ const ir = (msg: { ok?: string; erro?: string } = {}) => {
 cartao.get("/", async (c) => {
   const hoje = hojeEmBrasilia();
   const [compras, meses, categorias, obras] = await Promise.all([
-    listarCompras(c.env.DB, hoje),
+    listarCompras(c.env.DB),
     conciliacoesCartao(c.env.DB),
     listarCategorias(c.env.DB),
     listarObras(c.env.DB, { publico: false }),
@@ -42,8 +42,9 @@ cartao.get("/", async (c) => {
       </header>
       <Aviso ok={c.req.query("ok")} erro={c.req.query("erro")} />
       <span class="pequeno">
-        O extrato da conta corrente traz só o pagamento da fatura. Lance aqui o que foi comprado: cada parcela vira uma despesa no mês da
-        fatura em que vence, com a categoria real. O pagamento da fatura continua como movimentação e não conta duas vezes.
+        O extrato da conta corrente traz só o pagamento da fatura. Lance aqui cada item como aparece na fatura (compra à vista ou parcela),
+        com a data e o valor dele: cada lançamento vira uma despesa com a categoria real. O pagamento da fatura continua como movimentação e
+        não conta duas vezes.
       </span>
 
       <section class="cartao">
@@ -80,28 +81,15 @@ cartao.get("/", async (c) => {
           </label>
           <div class="grade2">
             <label>
-              Data da compra
+              Data (a da fatura)
               <input type="date" name="data_compra" required value={hoje} />
             </label>
             <label>
-              Valor total (R$)
-              <input type="text" name="valor" inputmode="decimal" required placeholder="1.200,00" />
+              Valor (R$)
+              <input type="text" name="valor" inputmode="decimal" required placeholder="200,00" />
             </label>
           </div>
-          <div class="grade2">
-            <label>
-              Parcelas
-              <input type="number" name="parcelas" min={1} max={PARCELAS_MAX} value="1" required />
-            </label>
-            <label>
-              Vencimento da 1ª parcela
-              <input type="date" name="vencimento" required />
-            </label>
-          </div>
-          <span class="pequeno">
-            As parcelas seguintes vencem no mesmo dia dos meses seguintes. Se o mês de alguma parcela já estiver fechado, ela entra no próximo
-            mês aberto. O arredondamento em centavos vai na última parcela.
-          </span>
+          <span class="pequeno">Compra parcelada na maquininha: lance cada parcela no mês da fatura, e se quiser escreva "parcela 2/6" na descrição.</span>
           <label>
             Obra (opcional)
             <select name="obra">
@@ -112,10 +100,10 @@ cartao.get("/", async (c) => {
             </select>
           </label>
           <label>
-            Comprovante (PDF ou foto, opcional; vale para todas as parcelas)
+            Comprovante (PDF ou foto, opcional)
             <input type="file" name="comprovante" accept="application/pdf,image/*" />
           </label>
-          <button class="botao" type="submit">Lançar compra</button>
+          <button class="botao" type="submit">Lançar no cartão</button>
         </form>
       </details>
 
@@ -126,32 +114,24 @@ cartao.get("/", async (c) => {
           <details>
             <summary class="linha" style="cursor:pointer">
               <div>
-                <span class="titulo" style={k.canceladaEm ? "text-decoration:line-through;opacity:.6" : ""}>{k.descricao}</span>
+                <span class="titulo" style={k.canceladaEm || k.estornada ? "text-decoration:line-through;opacity:.6" : ""}>{k.descricao}</span>
                 <span class="pequeno">
-                  {formatarData(k.dataCompra, true)} · {k.categoria} ·{" "}
-                  {k.resumo.total === 1 ? "à vista" : `${k.resumo.total}x: ${k.resumo.pagas} pagas, ${k.resumo.aVencer} a vencer`}
+                  {formatarData(k.data, true)} · {k.categoria}
                   {k.obra ? ` · obra: ${k.obra.titulo}` : ""}
-                  {k.canceladaEm ? ` · cancelada em ${formatarData(k.canceladaEm)} (${k.motivoCancelamento})` : ""}
+                  {k.canceladaEm ? ` · cancelada em ${formatarData(k.canceladaEm)} (${k.motivoCancelamento})` : k.estornada ? " · estornada" : ""}
                 </span>
               </div>
-              <span class="valor despesa">− {formatarBRL(k.valorTotal)}</span>
+              <span class="valor despesa">− {formatarBRL(k.valor)}</span>
             </summary>
             <div style="display:flex;flex-direction:column;gap:6px;padding:8px 0 4px 8px">
-              {k.parcelas.map((p) => (
-                <a class="linha" href={`/sindico/lancamentos/${p.lancamentoId}`} style="text-decoration:none;color:inherit">
-                  <span class="pequeno" style={p.estornada ? "text-decoration:line-through" : ""}>
-                    {p.numero}/{k.resumo.total} · {formatarData(p.data)} {p.estornada ? "· estornada" : p.data <= hoje ? "· vencida" : "· a vencer"}
-                  </span>
-                  <span class="pequeno">{formatarBRL(p.valor)}</span>
-                </a>
-              ))}
-              {!k.canceladaEm && k.resumo.aVencer > 0 && (
+              <a class="acao" href={`/sindico/lancamentos/${k.lancamentoId}`}>Ver lançamento</a>
+              {!k.canceladaEm && !k.estornada && (
                 <form class="campos" method="post" action={`/sindico/cartao/${k.id}/cancelar`} onsubmit="this.querySelector('[type=submit]').disabled = true">
                   <label>
                     Motivo do cancelamento
                     <input type="text" name="motivo" required minlength={3} maxlength={200} />
                   </label>
-                  <span class="pequeno">Estorna as {k.resumo.aVencer} parcelas a vencer. As vencidas se corrigem pelo estorno de cada lançamento.</span>
+                  <span class="pequeno">Estorna o lançamento (na data dele; com o mês fechado, na data de hoje).</span>
                   <button class="botao secundario" type="submit">Cancelar compra</button>
                 </form>
               )}
@@ -165,6 +145,10 @@ cartao.get("/", async (c) => {
 
 cartao.post("/", async (c) => {
   const f = await c.req.parseBody();
+  // #74: parcelamento é da adquirente; o sistema não gera parcelas nem calcula vencimento.
+  if (f.parcelas !== undefined || f.vencimento !== undefined) {
+    return c.redirect(ir({ erro: "Lance cada parcela como aparece na fatura: o sistema não gera parcelas." }), 303);
+  }
   const valor = lerValor(String(f.valor ?? ""));
   const obraTexto = String(f.obra ?? "");
   const obraId = obraTexto ? Number(obraTexto) : null;
@@ -184,15 +168,13 @@ cartao.post("/", async (c) => {
       descricao: String(f.descricao ?? ""),
       categoria: String(f.categoria ?? ""),
       valorTotal: valor ?? 0,
-      parcelas: Number(f.parcelas),
-      primeiroVencimento: String(f.vencimento ?? ""),
       obraId,
     },
     c.get("usuario")!.id,
     comprovante,
   );
   if (!r.ok) return c.redirect(ir({ erro: r.erro }), 303);
-  return c.redirect(ir({ ok: ["Compra lançada.", ...r.avisos].join(" ") }), 303);
+  return c.redirect(ir({ ok: "Lançado no cartão." }), 303);
 });
 
 cartao.post("/:id/cancelar", async (c) => {
@@ -201,5 +183,5 @@ cartao.post("/:id/cancelar", async (c) => {
   const f = await c.req.parseBody();
   const r = await cancelarCompra(c.env.DB, id, String(f.motivo ?? ""), c.get("usuario")!.id, hojeEmBrasilia());
   if (!r.ok) return c.redirect(ir({ erro: r.erro }), 303);
-  return c.redirect(ir({ ok: `Compra cancelada: ${r.estornadas} ${r.estornadas === 1 ? "parcela estornada" : "parcelas estornadas"}.` }), 303);
+  return c.redirect(ir({ ok: "Compra cancelada: lançamento estornado." }), 303);
 });

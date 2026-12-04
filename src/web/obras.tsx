@@ -48,14 +48,7 @@ export function ListaObras(props: { obras: ObraLista[]; href: (id: number) => st
 }
 
 /** Situação, datas, estimado × realizado, descrição, anexos, despesas e histórico. */
-/** Compra parcelada no cartão ligada à obra (#69): "parcelado em 6 vezes: 2 pagas, 4 a vencer". */
-export interface CompraParceladaObra {
-  descricao: string;
-  valorTotal: number;
-  resumo: { total: number; pagas: number; aVencer: number; canceladas: number };
-}
-
-export function DetalheObra(props: { o: ObraDetalhe; hrefAnexo: (anexo: number) => string; notaDespesas?: string; compras?: CompraParceladaObra[] }) {
+export function DetalheObra(props: { o: ObraDetalhe; hrefAnexo: (anexo: number) => string; notaDespesas?: string }) {
   const o = props.o;
   return (
     <>
@@ -106,25 +99,6 @@ export function DetalheObra(props: { o: ObraDetalhe; hrefAnexo: (anexo: number) 
           </div>
         ))}
       </section>
-
-      {props.compras && props.compras.length > 0 && (
-        <section class="cartao">
-          <h2>Compras no cartão</h2>
-          {props.compras.map((k) => (
-            <div class="linha">
-              <div>
-                <span class="titulo">{k.descricao}</span>
-                <span class="pequeno">
-                  {k.resumo.total === 1 ? "à vista" : `parcelado em ${k.resumo.total} vezes`}: {k.resumo.pagas} {k.resumo.pagas === 1 ? "paga" : "pagas"},{" "}
-                  {k.resumo.aVencer} a vencer{k.resumo.canceladas ? `, ${k.resumo.canceladas} cancelada(s)` : ""}
-                </span>
-              </div>
-              <span class="valor despesa">− {formatarBRL(k.valorTotal)}</span>
-            </div>
-          ))}
-          <span class="pequeno">O custo realizado soma só as parcelas já vencidas.</span>
-        </section>
-      )}
 
       <section class="cartao">
         <h2>Histórico</h2>

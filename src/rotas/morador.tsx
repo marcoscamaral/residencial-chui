@@ -16,7 +16,7 @@ import { garantirContribuicoes } from "../dados/contribuicoes";
 import { pendencias } from "../dados/pendencias";
 import { pdfDoMes, pdfDoSemestre } from "../dados/fechamento";
 import { correcoesPublicas, correcoesSemestrePublicas, pdfVersaoAnterior, pdfVersaoSemestre } from "../dados/reabertura";
-import { listarCompras, parcelasPorLancamento } from "../dados/cartao";
+import { lancamentosDoCartao } from "../dados/cartao";
 import {
   comprovantePublico,
   despesasPorCategoria,
@@ -305,7 +305,7 @@ morador.get("/prestacao/:mes/comprovantes", async (c) => {
   const mes = c.req.param("mes");
   if (!(await publicado(c.env.DB, mes))) return c.notFound();
   const lista = await despesasPublicadas(c.env.DB, mes);
-  const cartao = await parcelasPorLancamento(c.env.DB, lista.map((d) => d.id));
+  const cartao = await lancamentosDoCartao(c.env.DB, lista.map((d) => d.id));
   const s = c.get("sufixo");
   return c.html(
     <Layout titulo="Comprovantes" abaMorador="prestacao" sufixo={s} sindico={c.get("usuario")!.sindico}>
@@ -326,7 +326,7 @@ morador.get("/prestacao/:mes/comprovantes", async (c) => {
                 {formatarData(d.data, true)} · {d.categoria} ·{" "}
                 {cartao.has(d.id) && (
                   <>
-                    <span class="selo">cartão · {cartao.get(d.id)}</span>{" "}
+                    <span class="selo">cartão</span>{" "}
                   </>
                 )}
                 {d.comprovante ? (
@@ -422,21 +422,11 @@ morador.get("/obras/:id", async (c) => {
   const o = Number.isInteger(id) ? await obterObra(c.env.DB, id, { publico: true }) : undefined;
   if (!o) return c.notFound();
   const s = c.get("sufixo");
-  // #69: compras parceladas no cartão. RN14: só as que já têm parcela em mês publicado; "pagas" = parcelas de meses publicados.
-  const [todas, publicados] = await Promise.all([listarCompras(c.env.DB, hojeEmBrasilia(), { obraId: o.id }), mesesPublicados(c.env.DB)]);
-  const pub = new Set(publicados);
-  const compras = todas
-    .map((k) => {
-      const ativas = k.parcelas.filter((p) => !p.estornada);
-      const pagas = ativas.filter((p) => pub.has(p.data.slice(0, 7))).length;
-      return { descricao: k.descricao, valorTotal: k.valorTotal, resumo: { ...k.resumo, pagas, aVencer: ativas.length - pagas } };
-    })
-    .filter((k) => k.resumo.pagas > 0);
   return c.html(
     <Layout titulo={o.titulo} abaMorador="obras" sufixo={s} sindico={c.get("usuario")!.sindico}>
       <a class="voltar" href={`/morador/obras${s}`}>‹ Obras</a>
       <h1>{o.titulo}</h1>
-      <DetalheObra o={o} hrefAnexo={(a) => `/morador/obras/${o.id}/anexos/${a}${s}`} notaDespesas={NOTA_PUBLICADOS} compras={compras} />
+      <DetalheObra o={o} hrefAnexo={(a) => `/morador/obras/${o.id}/anexos/${a}${s}`} notaDespesas={NOTA_PUBLICADOS} />
     </Layout>,
   );
 });
