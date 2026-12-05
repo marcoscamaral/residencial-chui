@@ -1,4 +1,5 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import { LOGO_PROPORCAO, logoPng } from "./logo";
 
 /**
  * Construtor simples de relatório A4 em PDF (pdf-lib, fontes padrão, roda no Worker).
@@ -12,6 +13,8 @@ const TEXTO = rgb(0.09, 0.125, 0.106);
 const SUB = rgb(0.337, 0.38, 0.357);
 const LINHA = rgb(0.89, 0.902, 0.882);
 const DESPESA = rgb(0.604, 0.204, 0.071);
+/** Altura do logo no cabeçalho (pt). */
+const LOGO_ALTURA = 64;
 
 export type Tom = "receita" | "despesa" | "sub" | "azul";
 const CORES: Record<Tom, ReturnType<typeof rgb>> = {
@@ -27,6 +30,7 @@ export class RelatorioPdf {
   private doc!: PDFDocument;
   private fonte!: PDFFont;
   private negrito!: PDFFont;
+  private logo!: PDFImage;
   private pagina!: PDFPage;
   private y = 0;
   private paginas: PDFPage[] = [];
@@ -49,6 +53,7 @@ export class RelatorioPdf {
     r.doc.setCreator("Sistema de contas do Residencial Chuí");
     r.fonte = await r.doc.embedFont(StandardFonts.Helvetica);
     r.negrito = await r.doc.embedFont(StandardFonts.HelveticaBold);
+    r.logo = await r.doc.embedPng(logoPng());
     r.novaPagina();
     return r;
   }
@@ -90,10 +95,19 @@ export class RelatorioPdf {
     return `${t}...`;
   }
 
+  /** Cabeçalho do relatório, com o logo do condomínio à direita. */
   cabecalho(subtitulo: string, titulo: string, detalhe: string) {
-    this.pagina.drawText(this.limpar(subtitulo), { x: MARGEM, y: this.y - 10, size: 10, font: this.fonte, color: SUB });
-    this.pagina.drawText(this.limpar(titulo), { x: MARGEM, y: this.y - 34, size: 22, font: this.negrito, color: TEXTO });
-    this.pagina.drawText(this.limpar(detalhe), { x: MARGEM, y: this.y - 52, size: 10, font: this.fonte, color: SUB });
+    const larguraLogo = LOGO_ALTURA * LOGO_PROPORCAO;
+    this.pagina.drawImage(this.logo, {
+      x: this.pag.largura - MARGEM - larguraLogo,
+      y: this.y - LOGO_ALTURA,
+      width: larguraLogo,
+      height: LOGO_ALTURA,
+    });
+    const max = this.pag.largura - 2 * MARGEM - larguraLogo - 12;
+    this.pagina.drawText(this.caber(subtitulo, max, 10), { x: MARGEM, y: this.y - 10, size: 10, font: this.fonte, color: SUB });
+    this.pagina.drawText(this.caber(titulo, max, 22, true), { x: MARGEM, y: this.y - 34, size: 22, font: this.negrito, color: TEXTO });
+    this.pagina.drawText(this.caber(detalhe, max, 10), { x: MARGEM, y: this.y - 52, size: 10, font: this.fonte, color: SUB });
     this.y -= 72;
   }
 
