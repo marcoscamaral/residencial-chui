@@ -24,6 +24,12 @@ const CSS = `
   .sub { margin: 0; color: var(--sub); font-size: 13px; }
   .pequeno { font-size: 12px; color: var(--sub); }
   a { color: var(--verde); }
+  .marca { display:flex; align-items:center; gap:10px; align-self:flex-start; min-height:44px; text-decoration:none; color:var(--verde-escuro);
+           font-size:12px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; }
+  .marca img { width:36px; height:36px; flex:none; }
+  .marca strong { font-size:15px; font-weight:800; letter-spacing:.06em; }
+  .logo-grande { display:block; width:min(60vw, 200px); height:auto; margin:8px auto 16px; }
+  @media print { .marca { min-height:0; } }
   .topo { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .topo > div { display:flex; flex-direction:column; gap:2px; }
   a.acao { font-size:13px; font-weight:600; text-decoration:none; }
@@ -74,18 +80,26 @@ const CSS = `
 /** Layout base, mobile-first, com as cores aprovadas no protótipo. */
 export type AbaMorador = "inicio" | "prestacao" | "obras";
 
-export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: AbaMorador; sufixo?: string; sindico?: boolean; children: Child }) {
+export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: AbaMorador; sufixo?: string; sindico?: boolean; logoGrande?: boolean; children: Child }) {
   return (
     <html lang="pt-BR">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
+        <meta name="theme-color" content="#F5F6F3" />
         <title>{props.titulo} · Residencial Chuí</title>
+        <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        {/* O Cloudflare Access exige o cookie de login também no manifesto. */}
+        <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
         <style>{raw(CSS)}</style>
       </head>
       <body>
-        <main>{props.children}</main>
+        <main>
+          {props.logoGrande ? <LogoGrande /> : <Marca />}
+          {props.children}
+        </main>
         {props.abaMorador && (
           <nav class="menu" aria-label="Menu do morador">
             {(
@@ -115,6 +129,23 @@ export function Layout(props: { titulo: string; aba?: AbaSindico; abaMorador?: A
       </body>
     </html>
   );
+}
+
+/** Logo marca (símbolo + nome) no topo de todas as telas; leva ao início. */
+export function Marca() {
+  return (
+    <a class="marca" href="/" aria-label="Residencial Chuí: início">
+      <img src="/marca/simbolo.webp" width="36" height="36" alt="" />
+      <span>
+        Residencial <strong>Chuí</strong>
+      </span>
+    </a>
+  );
+}
+
+/** Logo marca completa (para telas sem conteúdo, como a de acesso). */
+export function LogoGrande() {
+  return <img class="logo-grande" src="/marca/logo.webp" width="228" height="277" alt="Residencial Chuí" />;
 }
 
 /** Mensagem de retorno após uma ação (via ?ok= ou ?erro= na URL). */

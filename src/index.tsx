@@ -23,7 +23,7 @@ app.use("*", async (c, next) => {
     .first<{ id: number; nome: string; sindico: number; unidade_id: number | null }>();
   if (!usuario) {
     return c.html(
-      <Layout titulo="Acesso">
+      <Layout titulo="Acesso" logoGrande>
         <h1>Acesso não liberado</h1>
         <p>O e-mail {c.get("email")} ainda não foi convidado pelo síndico.</p>
       </Layout>,
