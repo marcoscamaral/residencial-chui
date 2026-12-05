@@ -64,3 +64,21 @@ describe("PDF semestral", () => {
     expect(doc.getTitle()).toBe("Prestação de contas · 1º semestre (jan–jun) de 2025");
   });
 });
+
+describe("Logo nos relatórios", () => {
+  it("o PNG embutido é válido e entra como imagem na primeira página", async () => {
+    const { logoPng, LOGO_PROPORCAO } = await import("../src/pdf/logo");
+    const png = logoPng();
+    expect([...png.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const largura = new DataView(png.buffer).getUint32(16);
+    const altura = new DataView(png.buffer).getUint32(20);
+    expect(largura / altura).toBeCloseTo(LOGO_PROPORCAO, 5);
+
+    const bytes = await pdfMensal(r, "2027-01-05");
+    const doc = await PDFDocument.load(bytes);
+    const { PDFName, PDFDict } = await import("pdf-lib");
+    const recursos = doc.getPage(0).node.Resources();
+    const xobjs = recursos?.lookup(PDFName.of("XObject"), PDFDict);
+    expect(xobjs?.keys().length ?? 0).toBeGreaterThan(0);
+  });
+});
