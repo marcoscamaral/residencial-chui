@@ -101,7 +101,6 @@ morador.get("/", async (c) => {
       <AvisoPrevia casa={casa} sufixo={c.get("sufixo")} />
       <header class="topo">
         <div>
-          <span class="sub">Residencial Chuí</span>
           <h1>Olá, Casa {casa}</h1>
         </div>
       </header>
@@ -407,7 +406,6 @@ morador.get("/obras", async (c) => {
     <Layout titulo="Obras" abaMorador="obras" sufixo={s} sindico={c.get("usuario")!.sindico}>
       <header class="topo">
         <div>
-          <span class="sub">Residencial Chuí</span>
           <h1>Obras e melhorias</h1>
         </div>
       </header>

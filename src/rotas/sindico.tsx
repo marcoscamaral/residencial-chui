@@ -81,7 +81,7 @@ sindico.get("/", async (c) => {
     <Layout titulo="Painel" aba="painel">
       <header class="topo">
         <div>
-          <span class="sub">Residencial Chuí · Síndico</span>
+          <span class="sub">Síndico</span>
           <h1>Painel</h1>
         </div>
         <span class="sub">{nomeMes}</span>
